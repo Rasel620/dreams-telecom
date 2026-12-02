@@ -1,0 +1,379 @@
+import { useEffect, useMemo, useState } from 'react'
+
+const G = '#00b517'
+const DEMO_PHONE = '01646464646'
+type Bal = { main: number; drive: number }
+type ReqStatus = 'Pending' | 'Success' | 'Rejected'
+type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus }
+type Offer = { id: number; op: string; title: string; price: number; validity: string; kind: string }
+type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+type NoticeT = { id: number; title: string; text: string; date: string }
+type UserT = { name: string; mobile: string }
+
+const OPERATORS = ['GP','Robi','Airtel','Banglalink','Brilliant','Teletalk','Skitto','Robi+Airtel Family','RYZE']
+const OFFERS: Offer[] = [
+  { id:1, op:'GP', title:'30GB + 500 min Combo', price:498, validity:'30 days', kind:'Regular offer' },
+  { id:2, op:'Robi', title:'20GB Internet Pack', price:299, validity:'28 days', kind:'Regular offer' },
+  { id:3, op:'Airtel', title:'15GB + 300 min', price:348, validity:'30 days', kind:'Regular offer' },
+  { id:4, op:'Banglalink', title:'40GB Mega Pack', price:599, validity:'30 days', kind:'Regular offer' },
+  { id:5, op:'GP', title:'Drive: 50GB Special', price:648, validity:'30 days', kind:'Drive' },
+  { id:6, op:'Robi', title:'Drive: 25GB + 600 min', price:448, validity:'30 days', kind:'Drive' },
+  { id:7, op:'Teletalk', title:'10GB Student Pack', price:149, validity:'15 days', kind:'Drive' },
+  { id:8, op:'Skitto', title:'Drive: 12GB Social', price:199, validity:'30 days', kind:'Drive' },
+]
+const BILLS = [
+  { id:1, op:'Electricity', title:'Palli Bidyut Bill Pay' },
+  { id:2, op:'Gas', title:'Titas Gas Bill Pay' },
+  { id:3, op:'Water', title:'WASA Bill Pay' },
+  { id:4, op:'Internet', title:'Broadband Bill Pay' },
+]
+const PAYMETHODS = ['Rocket Personal','Nagad Personal','Upay Personal','bKash Personal','bKash Agent','Nagad Agent','Rocket Agent','Bangla QR','Cellfin','bKash Manual','Islami Bank','DBBL']
+const DEFAULT_NOTICE: NoticeT = { id: 1, title: 'আলহামদুলিল্লাহ ড্রাইভ চালু', text: 'নতুনরা ভিডিও দেখুন- https://youtu.be/GPxJsqtjtAw', date: '02-12-2026 10:03 AM' }
+
+function load<T>(k:string, d:T):T { try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d }catch{ return d } }
+function save(k:string, v:unknown){ localStorage.setItem(k, JSON.stringify(v)) }
+const nowStr = () => new Date().toLocaleString('en-GB')
+
+const I = ({d, size=22, color=G}:{d:string;size?:number;color?:string}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d}/></svg>)
+const P = {
+  phone:'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z',
+  lock:'M5 11h14v10H5z M8 11V7a4 4 0 0 1 8 0v4',
+  search:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
+  bell:'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0',
+  eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  home:'M3 10.5 12 3l9 7.5 M5 9.5V21h14V9.5',
+  cart:'M3 3h2l2.4 12.4A2 2 0 0 0 9.4 17h8.9a2 2 0 0 0 2-1.6L22 7H6 M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M20 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+  book:'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
+  menu:'M4 6h16 M4 12h16 M4 18h16',
+  back:'M19 12H5 M12 19l-7-7 7-7',
+  check:'M20 6 9 17l-5-5',
+  headset:'M4 13a8 8 0 0 1 16 0 M2 13h2v6H2z M20 13h2v6h-2z M20 19a4 4 0 0 1-4 3h-2',
+  send:'M22 2 11 13 M22 2l-7 20-4-9-9-4 20-7z',
+  refresh:'M21 12a9 9 0 1 1-2.6-6.3 M21 3v6h-6',
+  user:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  plus:'M12 5v14 M5 12h14',
+  clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2',
+}
+function Logo({size=64}:{size?:number}){ return <div style={{width:size,height:size,borderRadius:'50%',background:'#fff',border:'3px solid #7dd3fc',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,overflow:'hidden'}}><div style={{textAlign:'center',lineHeight:1}}><div style={{fontSize:size*0.34}}>🌐</div><div style={{fontSize:size*0.13,fontWeight:800,color:'#0b7a2e'}}>Dreams</div><div style={{fontSize:size*0.11,color:'#555'}}>Telecom</div></div></div> }
+function Head({title, back}:{title:string; back:()=>void}){ return <div className="flex items-center gap-3 px-4 py-3 bg-white sticky top-0 z-20 shadow-sm"><button onClick={back} aria-label="Back"><I d={P.back} color="#333"/></button><h1 className="text-lg font-bold text-[#1e3a5f]">{title}</h1></div> }
+function Toast({msg}:{msg:string}){ if(!msg) return null; return <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-black/85 text-white text-sm px-4 py-2.5 rounded-full max-w-[90%] text-center">{msg}</div> }
+function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100 text-orange-600' : s==='Success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${c}`}>{s}</span> }
+
+export default function App(){
+  const [session, setSession] = useState<string|null>(()=>load('dt_session', null))
+  const [authView, setAuthView] = useState<'login'|'signup'|'forgot'>('login')
+  const [route, setRoute] = useState<string>('home')
+  const [tab, setTab] = useState('home')
+  const [balances, setBalances] = useState<Record<string,Bal>>(()=>{ const m = load<Record<string,Bal>|null>('dt_balances', null); if(m) return m; return { [DEMO_PHONE]: load('dt_balance', {main:1250, drive:350}) } })
+  const [hist, setHist] = useState<Hist[]>(()=>load('dt_history', []))
+  const [requests, setRequests] = useState<Req[]>(()=>load('dt_requests', []))
+  const [notices, setNotices] = useState<NoticeT[]>(()=>load('dt_notices', [DEFAULT_NOTICE]))
+  const [shop, setShop] = useState(()=>load('dt_shop',''))
+  const [tally, setTally] = useState<{id:number;name:string;amount:number;note:string}[]>(()=>load('dt_tally',[]))
+  const [users, setUsers] = useState<UserT[]>(()=>load('dt_users',[{name:'Demo User', mobile:'01700000000'}]))
+  const [showBal, setShowBal] = useState(false)
+  const [toast, setToast] = useState('')
+  const [drawer, setDrawer] = useState(false)
+  const [detail, setDetail] = useState('')
+  const [payMethod, setPayMethod] = useState('')
+  const [operator, setOperator] = useState('')
+  const [query, setQuery] = useState('')
+  const [slide, setSlide] = useState(0)
+  const say = (m:string)=>{ setToast(m); setTimeout(()=>setToast(''),2600) }
+  const phone = session || DEMO_PHONE
+  const bal: Bal = balances[phone] ?? { main: 0, drive: 0 }
+  const setBal = (fn:(b:Bal)=>Bal)=> setBalances(prev=>({ ...prev, [phone]: fn(prev[phone] ?? {main:0,drive:0}) }))
+
+  useEffect(()=>save('dt_balances',balances),[balances])
+  useEffect(()=>save('dt_balance',bal),[bal])
+  useEffect(()=>save('dt_history',hist),[hist])
+  useEffect(()=>save('dt_requests',requests),[requests])
+  useEffect(()=>save('dt_notices',notices),[notices])
+  useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally]); useEffect(()=>save('dt_users',users),[users])
+
+  const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
+  const go = (r:string, t?:string)=>{ setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
+  const logout = ()=>{ localStorage.removeItem('dt_session'); setSession(null); setAuthView('login') }
+  const registerUser = (mobile:string, name='User')=> setUsers(u=> u.some(x=>x.mobile===mobile)? u : [...u,{name,mobile}])
+
+  const submitRequest = (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
+    const req: Req = { ...r, id: Date.now(), userPhone: phone, status: 'Pending', date: nowStr(), ts: Date.now() }
+    setRequests(prev=>[req,...prev]); go('success')
+  }
+  const myHist: Hist[] = useMemo(()=>{
+    const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status }))
+    return [...fromReq, ...hist].sort((a,b)=>b.id-a.id)
+  },[requests, hist, phone])
+
+  // ---------- AUTH ----------
+  if(!session){
+    return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
+      {authView==='login' && <Login onLogin={(m)=>{save('dt_session',m); setSession(m); registerUser(m)}} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>{save('dt_session',DEMO_PHONE); setSession(DEMO_PHONE); setRoute('helpline')}} />}
+      {authView==='signup' && <Signup back={()=>setAuthView('login')} done={(m,name)=>{save('dt_session',m); setSession(m); registerUser(m, name||'User')}} />}
+      {authView==='forgot' && <Forgot back={()=>setAuthView('login')} done={()=>setAuthView('login')} />}
+    </div>
+  }
+
+  return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-[#f7f7f7] relative shadow-xl overflow-x-hidden pb-[76px]">
+    <Toast msg={toast}/>
+    {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
+    {route==='home' && <Home phone={phone} bal={bal} showBal={showBal} setShowBal={setShowBal} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
+    {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={users}/>}
+    {route==='operator' && <OperatorPage back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
+    {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
+    {route==='offers' && <OfferList title="Regular offer" kind="Regular offer" back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op })} />}
+    {route==='drive' && <OfferList title="Drive" kind="Drive" back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op })} useDrive/>}
+    {route==='billpay' && <Billpay back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc })} say={say}/>}
+    {route==='addbalance' && <AddBalance back={()=>go('home','home')} pick={(m)=>{setPayMethod(m); go('payform')}}/>}
+    {route==='payform' && <PayForm method={payMethod} back={()=>go('addbalance')} say={say} done={(amt,sender,trxid)=>submitRequest({ type:'Add Balance', title:`Add balance — ${payMethod}`, detail:`${payMethod} • From ${sender} • TrxID ${trxid}`, amount:amt, kind:'main', credit:true, method:payMethod, sender, trxid })}/>}
+    {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
+    {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
+    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
+    {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
+    {route==='helpline' && <HelplinePage back={()=>go('home','home')} say={say}/>}
+    {route==='search' && <SearchPage query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
+    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{setUsers([...users,u]); say('User added'); go('recharge','recharge')}}/>}
+    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={users}/>}
+    {route==='success' && <SuccessPage go={go}/>}
+    {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone}/>}
+    {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={(amt,from)=>{ if(from==='main'){ if(amt>bal.main){say('Insufficient balance'); return} setBal(b=>({main:b.main-amt, drive:b.drive+amt})) } else { if(amt>bal.drive){say('Insufficient drive balance'); return} setBal(b=>({main:b.main+amt, drive:b.drive-amt})) } addHist('Transfer','Balance transfer',`৳${amt}`,0); say('Transfer done'); go('home','home') }}/>}
+    {!['topup','payform'].includes(route) && <BottomNav tab={tab} go={go} openDrawer={()=>{setDrawer(true)}} setTab={setTab}/>}
+  </div>
+}
+
+function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string)=>void; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void}){
+  const [m,setM]=useState(''); const [p,setP]=useState('')
+  return <div>
+    <div style={{background:G}} className="pt-12 pb-16 flex flex-col items-center relative overflow-hidden">
+      <div><Logo size={110}/></div><h1 className="text-white text-[26px] font-extrabold mt-3">DreamsTelecom</h1>
+      <svg viewBox="0 0 430 30" className="absolute bottom-0 left-0 w-full"><path d="M0 30 Q215 -10 430 30 Z" fill="#fff"/></svg>
+    </div>
+    <div className="px-6 pt-4 space-y-4">
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.phone}/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="flex-1 text-[16px] min-w-0"/></label>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="Password" type="password" className="flex-1 text-[16px] min-w-0"/></label>
+      <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">Forgot password/pin ?</button></div>
+      <button onClick={()=>onLogin(m.trim()||DEMO_PHONE)} className="w-full border border-gray-300 rounded-xl py-3.5 text-[17px] font-semibold shadow-sm" style={{color:G}}>Login</button>
+      <p className="text-center text-[16px]">New User ? <button onClick={goSignup} style={{color:G}} className="font-bold">Sign Up</button></p>
+      <div className="flex items-center gap-3 pt-2"><div className="flex-1 h-px bg-gray-300"/><span className="text-gray-500 font-semibold">Helpline</span><div className="flex-1 h-px bg-gray-300"/></div>
+      <div className="grid grid-cols-4 gap-2 pb-8">
+        {[['WhatsApp','#25D366'],['Telegram','#229ED9'],['Facebook','#1877F2'],['Helpline','#2f80ed']].map(([t,c])=>(
+          <button key={t} onClick={goHelpline} className="border border-gray-300 rounded-xl py-3 flex flex-col items-center gap-2"><span style={{background:c}} className="w-11 h-11 rounded-lg flex items-center justify-center text-white text-lg font-bold">{t[0]}</span><span className="text-[13px] text-[#1e3a5f]">{t}</span></button>))}
+      </div>
+      <p className="text-center text-xs text-gray-400 pb-4">Demo: any mobile + password works.</p>
+    </div>
+  </div>
+}
+function Signup({back, done}:{back:()=>void; done:(m:string,name:string)=>void}){
+  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState('')
+  return <div><Head title="Sign Up" back={back}/><div className="px-6 pt-6 space-y-4">
+    {[['Full name',n,setN,'text'],['Mobile number',m,setM,'tel'],['Password',p,setP,'password']].map(([l,v,s,t]:any)=>(
+      <label key={l} className="block"><span className="text-sm font-semibold text-gray-600">{l}</span><input value={v} onChange={(e:any)=>s(e.target.value)} type={t} className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>))}
+    <button onClick={()=>done(m||DEMO_PHONE, n)} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Create Account</button>
+    <p className="text-center text-sm text-gray-500">Account for {n||'new user'} is created locally (demo).</p></div></div>
+}
+function Forgot({back, done}:{back:()=>void; done:()=>void}){
+  const [m,setM]=useState(''); const [sent,setSent]=useState(false)
+  return <div><Head title="Forgot password/pin" back={back}/><div className="px-6 pt-6 space-y-4">
+    <p className="text-gray-600 text-sm">Enter your mobile number. In this demo a reset code is shown on screen.</p>
+    <input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+    {sent && <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-sm">Demo reset code: <b>123456</b> — use any new password to continue.</div>}
+    <button onClick={()=> sent? done() : setSent(true)} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">{sent?'Back to Login':'Send Reset Code'}</button></div></div>
+}
+
+function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; openDrawer:()=>void}){
+  return <div className="flex items-center gap-2 px-3 py-2.5 bg-white sticky top-0 z-20 shadow-sm">
+    <div className="flex items-center gap-2 min-w-0 flex-1">
+      <span className="shrink-0"><Logo size={44}/></span>
+      <button onClick={openDrawer} className="min-w-0 text-left"><span className="block text-[#2f80ed] font-semibold truncate">{phone}</span><span className="block font-extrabold" style={{color:G}}>GOLD</span></button>
+    </div>
+    <button onClick={()=>go('search')} aria-label="Search"><I d={P.search} size={26}/></button>
+    <button onClick={()=>go('helpline')} aria-label="Helpline"><I d={P.headset} size={26}/></button>
+    <button onClick={()=>go('notice')} aria-label="Notifications" className="relative"><span style={{background:G}} className="w-9 h-9 rounded-full flex items-center justify-center"><I d={P.bell} size={20} color="#fff"/></span></button>
+  </div>
+}
+function BalanceCards({bal, showBal, setShowBal, go}:{bal:Bal; showBal:boolean; setShowBal:(b:boolean)=>void; go:(r:string)=>void}){
+  const cards=[{label:'Main balance', amt:bal.main, bg:'#1e88e5', icon:'▭'}, {label:'Drive balance', amt:bal.drive, bg:'#f5a623', icon:'◆'}]
+  return <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x px-3 py-3">
+    {cards.map(c=><div key={c.label} className="snap-center shrink-0 w-[86%] rounded-2xl text-white shadow-md overflow-hidden" style={{background:c.bg}}>
+      <div className="p-4 pb-2"><div className="text-2xl opacity-90">{c.icon}</div>
+      <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{showBal? c.amt : '***'} <button onClick={()=>setShowBal(!showBal)}><I d={P.eye} size={24} color="#fff"/></button></div></div>
+      <button onClick={()=>go('addbalance')} className="bg-white text-black font-semibold px-4 py-2 rounded-full text-[15px]">Add balance</button></div></div>
+      <div className="flex justify-between items-end"><button onClick={()=>go('transfer')} className="bg-[#0e9f8a] px-4 py-2 flex items-center gap-2 font-semibold"><I d={P.send} size={18} color="#fff"/> Transfer</button><span className="pr-4 pb-2 text-sm opacity-90">Balance</span></div>
+    </div>)}
+  </div>
+}
+function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
+  const map:Record<string,string>={Recharge:'operator','Regular offer':'offers',Drive:'drive',Billpay:'billpay',History:'history','Add user':'adduser','My user':'myuser'}
+  return <div className="grid grid-cols-3 gap-2.5 px-3">{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className="bg-white border border-gray-200 rounded-xl py-4 flex flex-col items-center gap-2 shadow-sm"><span className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center text-2xl">{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span><span className="text-[15px] text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
+}
+function HistList({hist, limit}:{hist:Hist[]; limit?:number}){
+  const list = limit? hist.slice(0,limit): hist
+  if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">No item</p>
+  return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1"><StatusChip s={h.status??'Success'}/></div></div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
+}
+function Home({phone, bal, showBal, setShowBal, hist, go, openDrawer}:{phone:string; bal:Bal; showBal:boolean; setShowBal:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void}){
+  return <div><TopBar phone={phone} go={go} openDrawer={openDrawer}/>
+    <BalanceCards bal={bal} showBal={showBal} setShowBal={setShowBal} go={go}/>
+    <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
+    <QuickTiles items={['Recharge','Regular offer','Drive']} go={go}/>
+    <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg flex items-center gap-2">History <I d={P.refresh} size={20}/></h2><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">See All</button></div>
+    <HistList hist={hist} limit={5}/>
+  </div>
+}
+function RechargePage({go, slide, setSlide, users}:{go:(r:string,t?:string)=>void; slide:number; setSlide:(n:number)=>void; users:UserT[]}){
+  const banners=[{t:'LOADING...',bg:'#0a1f0a'},{t:'ড্রাইভ অফার চালু হয়েছে!',bg:'#14532d'},{t:'Recharge 24/7 — Fast & Safe',bg:'#1e3a5f'}]
+  return <div>
+    <div className="px-4 pt-3"><h1 className="font-bold text-lg">Recharge and Service</h1></div>
+    <div className="px-3 mt-2"><div className="rounded-2xl h-[150px] flex items-center justify-center text-center px-6 transition-all" style={{background:banners[slide].bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{banners[slide].t}</span></div>
+    <div className="flex justify-center gap-2 mt-2">{banners.map((_,i)=><button key={i} onClick={()=>setSlide(i)} className="w-2.5 h-2.5 rounded-full" style={{background: i===slide?G:'#ccc'}}/>)}</div></div>
+    <h2 className="px-4 text-gray-500 font-semibold mt-4 mb-2">Quick Link <span className="text-xs font-normal">({users.length} saved user{users.length!==1?'s':''})</span></h2>
+    <div className="space-y-2.5 pb-4"><QuickTiles items={['Add user','My user']} go={go}/><QuickTiles items={['Recharge','Regular offer','Drive','Billpay','History']} go={go}/></div>
+  </div>
+}
+function OperatorPage({back, pick}:{back:()=>void; pick:(op:string)=>void}){
+  return <div><Head title="Operator" back={back}/><div className="grid grid-cols-4 gap-2.5 p-3">
+    {OPERATORS.map(op=><button key={op} onClick={()=>pick(op)} className="bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center"><span className="w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-white text-sm" style={{background: op==='GP'?'#00a9e0':op==='Robi'?'#ed1c24':op==='Airtel'?'#e40000':op==='Banglalink'?'#f26522':'#0e9f8a'}}>{op.slice(0,2).toUpperCase()}</span><span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op}</span></button>)}
+  </div><p className="text-center text-xs text-gray-400 px-6">Operator names shown as styled text tiles (demo).</p></div>
+}
+function Topup({operator, back, bal, done, say}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void}){
+  const [num,setNum]=useState(''); const [amt,setAmt]=useState('20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
+  const next=()=>{ if(num.replace(/\D/g,'').length<11){say('Enter a valid 11-digit number'); return} if(!amt||+amt<=0){say('Enter amount'); return} setStep(2) }
+  return <div className="pb-20"><Head title="Topup" back={back}/>
+    {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
+      <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {operator?`• ${operator}`:''}</span><I d={P.plus} size={26}/></div>
+      <div className="flex gap-2 mt-3 items-center"><span className="border border-gray-200 rounded-lg p-2.5 text-xl">📦</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><span style={{color:G}}><I d={P.user} size={28}/></span></div>
+      <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>setAmt(e.target.value)} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
+      {[20,49,100,150].map(v=><button key={v} onClick={()=>setAmt(String(v))} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
+    </div>
+    <div className="flex justify-end px-4"><button onClick={next} className="bg-white shadow rounded-full px-8 py-3 font-bold">Next</button></div>
+    <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30"><button onClick={next} style={{background:G}} className="w-full text-white font-bold py-4 flex justify-between px-5"><span>Next</span><span>➤</span></button></div></>}
+    {step===2 && <div className="m-3 bg-white rounded-2xl shadow p-5 space-y-4">
+      <h2 className="font-bold text-lg">Confirm Recharge</h2>
+      <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{operator||'Auto-detect'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{bal.main}</p>
+      <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">This sends a <b>request</b>. Your balance will be deducted only after the request is approved.</p>
+      <input value={pin} onChange={e=>setPin(e.target.value)} placeholder="Enter PIN (any 4 digits, demo)" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+      <button onClick={()=>{ if(pin.length<4){say('Enter a 4-digit PIN'); return} done(+amt, num, operator) }} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button>
+      <button onClick={()=>setStep(1)} className="w-full text-gray-500">Back</button>
+    </div>}
+  </div>
+}
+function OfferList({title, kind, back, bal, buy, useDrive}:{title:string; kind:string; back:()=>void; bal:Bal; buy:(o:Offer)=>void; useDrive?:boolean}){
+  const [q,setQ]=useState(''); const list=OFFERS.filter(o=>o.kind===kind && (o.title+o.op).toLowerCase().includes(q.toLowerCase()))
+  return <div><Head title={title} back={back}/>
+    <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
+    <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${bal.drive}`:`Main balance: ৳${bal.main}`} • Buying sends a request — balance is deducted after approval.</p>
+    {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
+    <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex justify-between gap-3"><div className="min-w-0"><div className="font-bold">{o.title}</div><div className="text-sm text-gray-500">{o.op} • Validity {o.validity}</div></div><div className="text-right shrink-0"><div className="font-extrabold" style={{color:G}}>৳{o.price}</div><button onClick={()=>buy(o)} style={{background:G}} className="text-white text-sm font-bold px-4 py-1.5 rounded-full mt-1">Request</button></div></div>)}</div></div>
+}
+function Billpay({back, bal, pay, say}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string)=>void; say:(m:string)=>void}){
+  const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
+  if(sel) return <div><Head title={sel} back={()=>setSel('')}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
+    <p className="text-sm text-gray-500">Main balance: ৳{bal.main} • Payment is sent as a request and deducted after approval.</p>
+    <input value={acc} onChange={e=>setAcc(e.target.value)} placeholder="Account / meter number" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+    <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+    <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} pay(sel,+amt,acc)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
+  return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{BILLS.map(b=><button key={b.id} onClick={()=>setSel(b.title)} className="w-full bg-white rounded-2xl shadow-sm border p-4 text-left"><div className="font-bold">{b.title}</div><div className="text-sm text-gray-500">{b.op} • Pay from main balance</div></button>)}</div></div>
+}
+function AddBalance({back, pick}:{back:()=>void; pick:(m:string)=>void}){
+  return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
+    <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
+    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{PAYMETHODS.map(m=><button key={m} onClick={()=>pick(m)} className="flex flex-col items-center gap-1 grayscale hover:grayscale-0"><span className="text-3xl">{m.includes('QR')?'▦':m.includes('Bank')||m==='DBBL'?'🏛':'💳'}</span><span className="font-extrabold text-[17px] text-center leading-tight">{m}</span></button>)}</div>
+    <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
+}
+function PayForm({method, back, done, say}:{method:string; back:()=>void; done:(amt:number,sender:string,trxid:string)=>void; say:(m:string)=>void}){
+  const [s,setS]=useState(''); const [a,setA]=useState(''); const [t,setT]=useState('')
+  return <div><Head title={method||'Add Balance'} back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
+    <p className="text-sm text-gray-600">Send money using {method}, then submit this form. Your balance will be added after the payment is verified — you can follow the status in History.</p>
+    <input value={s} onChange={e=>setS(e.target.value)} placeholder="Sender number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+    <input value={a} onChange={e=>setA(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+    <input value={t} onChange={e=>setT(e.target.value)} placeholder="Transaction ID (TrxID)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+    <button onClick={()=>{ if(!s.trim()){say('Enter sender number'); return} if(!a||+a<=0){say('Enter amount'); return} if(!t.trim()){say('Enter TrxID'); return} done(+a, s.trim(), t.trim())}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Submit Request</button></div></div>
+}
+function ShopPage({shop, setShop, tally, setTally, say}:{shop:string; setShop:(s:string)=>void; tally:any[]; setTally:(t:any[])=>void; say:(m:string)=>void}){
+  const [name,setName]=useState(shop); const [c,setC]=useState(''); const [amt,setAmt]=useState(''); const [note,setNote]=useState('')
+  const total = tally.reduce((s:number,t:any)=>s+t.amount,0)
+  return <div><div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm"><Logo size={40}/><div><div className="text-[#2f80ed] font-semibold">{DEMO_PHONE}</div><div className="text-sm">{shop||'Demo'}</div></div></div>
+    {!shop ? <div className="p-4"><label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.cart}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Shop/Establishment Name" className="flex-1 min-w-0"/></label>
+    <button onClick={()=>{ if(!name.trim()){say('Enter shop name'); return} setShop(name.trim())}} className="block mx-auto mt-5 bg-white shadow rounded-xl px-16 py-3.5 font-bold" style={{color:G}}>Confirm</button></div>
+    : <div className="p-3 space-y-3"><div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold text-lg">{shop}</div><div className="text-sm text-gray-500">Tally / Khata • Total due: <b className={total>=0?'text-red-500':'text-green-600'}>৳{total}</b></div>
+      <div className="grid grid-cols-2 gap-2 mt-3"><input value={c} onChange={e=>setC(e.target.value)} placeholder="Customer name" className="border border-gray-300 rounded-lg px-3 py-2.5 min-w-0"/><input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount ৳" inputMode="numeric" className="border border-gray-300 rounded-lg px-3 py-2.5 min-w-0"/></div>
+      <input value={note} onChange={e=>setNote(e.target.value)} placeholder="Note (optional)" className="border border-gray-300 rounded-lg px-3 py-2.5 w-full mt-2"/>
+      <div className="flex gap-2 mt-3"><button onClick={()=>{ if(!c||!amt) return; setTally([{id:Date.now(),name:c,amount:+amt,note},...tally]); setC(''); setAmt(''); setNote(''); say('Entry added')}} style={{background:G}} className="flex-1 text-white font-bold rounded-lg py-2.5">+ Due Entry</button><button onClick={()=>{ if(!c||!amt) return; setTally([{id:Date.now(),name:c,amount:-+amt,note:note||'Payment'},...tally]); setC(''); setAmt(''); setNote(''); say('Payment recorded')}} className="flex-1 bg-[#0e9f8a] text-white font-bold rounded-lg py-2.5">Payment</button></div>
+      <button onClick={()=>setShop('')} className="text-xs text-gray-400 underline mt-2">Change shop name</button></div>
+      {!tally.length && <p className="text-center text-gray-400 py-8">No item</p>}
+      <div className="bg-white rounded-2xl divide-y">{tally.map((t:any)=><div key={t.id} className="px-4 py-3 flex justify-between"><div><div className="font-semibold">{t.name}</div><div className="text-xs text-gray-400">{t.note}</div></div><div className={`font-bold ${t.amount>0?'text-red-500':'text-green-600'}`}>{t.amount>0?'+':''}৳{t.amount}</div></div>)}</div></div>}
+  </div>
+}
+function HistoryPage({hist, back}:{hist:Hist[]; back:()=>void}){ return <div><Head title="History" back={back}/><HistList hist={hist}/></div> }
+function NoticePage({notices, back}:{notices:NoticeT[]; back:()=>void}){
+  return <div className="bg-[#cfd4da] min-h-[100dvh] -mb-[76px] pb-6"><div className="bg-white text-center py-3 font-semibold text-xl" style={{color:G}}>Notice</div>
+    {notices.map(n=><div key={n.id} className="m-2 bg-white rounded-2xl p-4 shadow"><div className="flex gap-3"><span style={{background:G}} className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"><I d={P.bell} color="#fff" size={22}/></span><div className="min-w-0"><div className="font-bold text-[17px]">{n.title}</div><div className="text-gray-500 text-sm">{n.date}</div></div></div>
+    <div className="mt-3 rounded-xl overflow-hidden bg-gradient-to-br from-green-300 via-lime-200 to-green-500 p-5 text-center"><div className="text-3xl font-extrabold text-green-900">ড্রাইভ অফার</div><div className="font-bold text-red-600 text-xl">চালু হয়েছে</div><div className="text-sm mt-1">রিচার্জ 24 ঘণ্টা • 28 ঘণ্টা চালু</div><div className="text-xs mt-2 bg-white/70 rounded-full py-1">নিরাপদ • দ্রুত • বিশ্বস্ত • সাপোর্ট</div></div>
+    {n.text && <p className="mt-3 break-words">{n.text}</p>}</div>)}
+    {!notices.length && <p className="text-center text-gray-500 py-14">No items to display</p>}
+    <button onClick={back} className="block mx-auto mt-3 bg-white rounded-full px-8 py-2.5 font-semibold shadow">Back</button></div>
+}
+function HelplinePage({back, say}:{back:()=>void; say:(m:string)=>void}){
+  const rows=['Call Support','Whatsapp','Telegram','Facebook','Youtube','Chat']
+  return <div className="bg-[#f1f2f4] min-h-[100dvh] -mb-[76px]"><div className="p-4"><h1 className="text-2xl font-extrabold mb-4" style={{color:G}}>Helpline</h1>
+    <div className="space-y-3">{rows.map(r=><button key={r} onClick={()=>say(`${r} — demo link`)} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><span style={{background:G}} className="w-[52px] h-[52px] rounded-full flex items-center justify-center text-white text-xl font-bold shrink-0">{r==='Call Support'?'📞':r==='Whatsapp'?'💬':r==='Telegram'?'✈':r==='Facebook'?'f':r==='Youtube'?'▶':'🎧'}</span><span className="text-[19px]">{r}</span></button>)}</div>
+    <button onClick={back} className="mt-6 text-gray-500 underline">Back</button></div></div>
+}
+function SearchPage({query, setQuery, hist, go, back}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; go:(r:string)=>void; back:()=>void}){
+  const offers = OFFERS.filter(o=>(o.title+o.op+o.kind).toLowerCase().includes(query.toLowerCase()))
+  const hs = hist.filter(h=>(h.title+h.detail).toLowerCase().includes(query.toLowerCase()))
+  const empty = query.trim() && !offers.length && !hs.length
+  return <div><div style={{background:G}} className="p-3 sticky top-0 z-20"><div className="bg-white rounded-xl flex items-center px-4 py-3 gap-2"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search" className="flex-1 min-w-0 text-[17px]"/><I d={P.search} size={28}/></div></div>
+    <button onClick={back} className="m-3 text-sm text-gray-500 underline">← Back</button>
+    {(!query.trim()) && <p className="text-center text-gray-400 pt-16 text-xl">Type to search offers & history</p>}
+    {empty && <p className="text-center pt-24 text-[32px]">No items to display</p>}
+    {!!query.trim() && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>go(o.kind==='Drive'?'drive':'offers')} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{o.price} • {o.validity}</div></button>)}</div>}
+    {!!query.trim() && hs.length>0 && <div className="mt-3"><HistList hist={hs}/></div>}
+  </div>
+}
+function AddUser({back, add}:{back:()=>void; add:(u:UserT)=>void}){
+  const [n,setN]=useState(''); const [m,setM]=useState('')
+  return <div><Head title="Add user" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><input value={n} onChange={e=>setN(e.target.value)} placeholder="User name" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={()=>{ if(n&&m) add({name:n,mobile:m})}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Save User</button></div></div>
+}
+function MyUser({back, users}:{back:()=>void; users:UserT[]}){ return <div><Head title="My user" back={back}/>{!users.length && <p className="text-center text-gray-400 py-14">No items to display</p>}<div className="p-3 space-y-2">{users.map((u,i)=><div key={i} className="bg-white rounded-xl p-4 shadow-sm"><b>{u.name}</b><div className="text-sm text-gray-500">{u.mobile}</div></div>)}</div></div> }
+function SuccessPage({go}:{go:(r:string,t?:string)=>void}){ return <div className="flex flex-col items-center pt-24 px-6 text-center"><span className="w-20 h-20 rounded-full bg-orange-400 flex items-center justify-center text-white text-4xl font-extrabold">!</span><h1 className="text-2xl font-extrabold mt-4">Request Sent!</h1><p className="text-gray-500 mt-1">Your request is now <b className="text-orange-500">Pending</b>. You will see it as <b className="text-green-600">Success</b> in History once it is processed.</p><button onClick={()=>go('home','home')} style={{background:G}} className="text-white font-bold rounded-full px-10 py-3 mt-6">Go Home</button><button onClick={()=>go('history')} className="mt-3 text-[#2f80ed] font-semibold">View History</button></div> }
+function TransferPage({back, bal, done}:{back:()=>void; bal:Bal; done:(amt:number,from:string)=>void}){
+  const [amt,setAmt]=useState(''); const [from,setFrom]=useState('main')
+  return <div><Head title="Transfer" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><p className="text-sm text-gray-500">Main: ৳{bal.main} • Drive: ৳{bal.drive}</p>
+  <div className="grid grid-cols-2 gap-2">{[['main','Main → Drive'],['drive','Drive → Main']].map(([v,l])=><button key={v} onClick={()=>setFrom(v)} className={`rounded-xl py-3 font-semibold border ${from===v?'text-white border-transparent':'border-gray-300'}`} style={from===v?{background:G}:{}}>{l}</button>)}</div>
+  <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+  <button onClick={()=>{ if(amt&&+amt>0) done(+amt,from)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Transfer</button></div></div>
+}
+function DetailPage({title, back, say, logout, bal, phone}:{title:string; back:()=>void; say:(m:string)=>void; logout:()=>void; bal:Bal; phone:string}){
+  const [v,setV]=useState('')
+  const info:Record<string,string>={ 'Membership':'Your plan: GOLD (Demo). Membership benefits and upgrade options will appear here.','My Device':'Device: Android (this browser) • Demo device ID: DT-DEMO-001','Device lock':'Device lock is OFF (demo). Toggle in a real build would lock this account to one device.','Seller/Vendor':'Seller/Vendor panel (demo). Apply to become a vendor from here.','Two Step':'Two-step verification is OFF (demo).','Api key':'Your demo API key: dt_demo_xxxxxxxxxxxx — never share a real key publicly.','Blood Donate':'Blood Donate (demo): register as a donor or search donors by group.','Language':'Language: English / বাংলা — demo toggle below.','Refer':'Your demo referral code: DREAMS2026. Share it with friends.','Share':'Share DreamsTelecom with friends (demo).','Complain':'Write your complain below and submit (demo — saved locally).','Privacy Policy':'DreamsTelecom demo privacy policy: this prototype stores data only in your browser localStorage. No data is sent anywhere.','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Withdrawal':'Coins: 0 • Withdrawal (demo). Minimum withdrawal rules would apply in the real app.','Notification':'See the Notice page for the latest announcement.'}
+  return <div><Head title={title||'Details'} back={back}/><div className="m-3 bg-white rounded-2xl shadow-sm p-5 space-y-4">
+    <p className="text-gray-700 leading-relaxed">{info[title]||'This is a demo detail page for '+title+'.'}</p>
+    {(title==='Change Pin'||title==='Change Password') && <><input value={v} onChange={e=>setV(e.target.value)} type="password" placeholder={title==='Change Pin'?'New PIN (4 digits)':'New password'} className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={()=>say(title+' updated (demo)')} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Save</button></>}
+    {title==='Complain' && <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="Write your complain…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>say('Complain submitted (demo)')} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Submit</button></>}
+    {title==='Language' && <div className="flex gap-2"><button onClick={()=>say('Language: English')} style={{background:G}} className="flex-1 text-white font-bold rounded-xl py-3">English</button><button onClick={()=>say('ভাষা: বাংলা (demo)')} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">বাংলা</button></div>}
+    {title==='Withdrawal' && <p className="text-sm text-gray-500">Account: {phone} • Main ৳{bal.main} • Drive ৳{bal.drive}</p>}
+    {title==='Logout' && <button onClick={logout} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>}
+  </div></div>
+}
+function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void}){
+  const items:[string,string][]=[['Home','home'],['Live recharge','recharge'],['History','history'],['My shop History','shop'],['Membership','detail'],['Notification','notice'],['My Device','detail'],['Device lock','detail'],['Seller/Vendor','detail'],['Two Step','detail'],['Api key','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail'],['Blood Donate','detail']]
+  const others:[string,string][]=[['Language','detail'],['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
+  const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='recharge') go('recharge','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
+  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="w-full flex items-center gap-4 px-5 py-[13px] text-left hover:bg-gray-50"><span style={{color:G}} className="text-lg w-6 text-center">{label==='Home'?'⌂':label==='History'?'🕐':label==='Blood Donate'?'🩸':label==='Logout'?'➜':'•'}</span><span className="text-[16px]">{label}</span></button>
+  return <div className="fixed inset-0 z-40 flex"><div className="absolute inset-0 bg-black/50" onClick={close}/>
+    <div className="relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
+      <div style={{background:G}} className="p-5 pt-8"><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div>
+      <div className="flex items-center gap-2 mt-1"><span className="text-white">🪙 0</span><button onClick={()=>tap('Withdrawal','detail')} className="border-2 border-white text-white font-bold rounded-lg px-3 py-1">Withdrawal</button></div></div>
+      <div className="py-2">{items.map(([l,r])=><Row key={l} label={l} r={r}/>)}</div>
+      <div className="border-t px-5 pt-3 pb-1 text-gray-400 font-semibold">Others</div>
+      <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="w-full flex items-center gap-4 px-5 py-[13px] text-left"><span style={{color:G}} className="w-6 text-center">•</span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
+    </div></div>
+}
+function BottomNav({tab, go, openDrawer, setTab}:{tab:string; go:(r:string,t?:string)=>void; openDrawer:()=>void; setTab:(t:string)=>void}){
+  const items=[{id:'home',label:'Home',d:P.home,r:'home'},{id:'recharge',label:'Recharge',d:P.send,r:'recharge'},{id:'shop',label:'',d:P.cart,r:'shop'},{id:'tally',label:'Tally',d:P.book,r:'tally'},{id:'menu',label:'',d:P.menu,r:'menu'}]
+  return <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] bg-white border-t border-gray-200 z-30 flex" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
+    {items.map(it=>{ const active=tab===it.id; return <button key={it.id} onClick={()=>{ if(it.id==='menu'){openDrawer(); return} setTab(it.id); go(it.r, it.id)}} className="flex-1 flex flex-col items-center py-2 gap-0.5" style={active?{background:'#e6f9e8',borderRadius:10}:{}}><I d={it.d} size={26} color={G}/>{it.label && <span className="text-[13px] font-medium" style={{color:G}}>{it.label}</span>}</button>})}
+  </nav>
+}

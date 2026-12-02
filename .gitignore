@@ -1,0 +1,4 @@
+node_modules/
+dist/
+*.tsbuildinfo
+*.muse-github-snapshot-sync.json
