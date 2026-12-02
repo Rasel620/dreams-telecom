@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
+import { createRequest, getUserDoc, registerUser as dbRegisterUser, setBalance, sha256, subscribeNotices, subscribeRequests, subscribeUserDoc, subscribeUsers } from './dbLayer'
+import { isFirebaseReady } from './firebase'
+
+const DB_ERROR_MSG = "Database isn't reachable — check your internet connection, or the database may not be set up yet. Your actions won't be saved right now."
+function DbBanner(){ return <div className="sticky top-0 z-[60] bg-red-600 text-white text-[13px] font-semibold px-4 py-2.5 text-center leading-snug">{DB_ERROR_MSG}</div> }
 
 const G = '#00b517'
 const DEMO_PHONE = '01646464646'
@@ -66,13 +71,14 @@ export default function App(){
   const [authView, setAuthView] = useState<'login'|'signup'|'forgot'>('login')
   const [route, setRoute] = useState<string>('home')
   const [tab, setTab] = useState('home')
-  const [balances, setBalances] = useState<Record<string,Bal>>(()=>{ const m = load<Record<string,Bal>|null>('dt_balances', null); if(m) return m; return { [DEMO_PHONE]: load('dt_balance', {main:1250, drive:350}) } })
+  const [balances, setBalances] = useState<Record<string,Bal>>({})
   const [hist, setHist] = useState<Hist[]>(()=>load('dt_history', []))
-  const [requests, setRequests] = useState<Req[]>(()=>load('dt_requests', []))
-  const [notices, setNotices] = useState<NoticeT[]>(()=>load('dt_notices', [DEFAULT_NOTICE]))
+  const [requests, setRequests] = useState<Req[]>([])
+  const [notices, setNotices] = useState<NoticeT[]>([DEFAULT_NOTICE])
   const [shop, setShop] = useState(()=>load('dt_shop',''))
   const [tally, setTally] = useState<{id:number;name:string;amount:number;note:string}[]>(()=>load('dt_tally',[]))
-  const [users, setUsers] = useState<UserT[]>(()=>load('dt_users',[{name:'Demo User', mobile:'01700000000'}]))
+  const [users, setUsers] = useState<UserT[]>([])
+  const [dbError, setDbError] = useState('')
   const [showBal, setShowBal] = useState(false)
   const [toast, setToast] = useState('')
   const [drawer, setDrawer] = useState(false)
@@ -84,23 +90,60 @@ export default function App(){
   const say = (m:string)=>{ setToast(m); setTimeout(()=>setToast(''),2600) }
   const phone = session || DEMO_PHONE
   const bal: Bal = balances[phone] ?? { main: 0, drive: 0 }
-  const setBal = (fn:(b:Bal)=>Bal)=> setBalances(prev=>({ ...prev, [phone]: fn(prev[phone] ?? {main:0,drive:0}) }))
 
-  useEffect(()=>save('dt_balances',balances),[balances])
-  useEffect(()=>save('dt_balance',bal),[bal])
   useEffect(()=>save('dt_history',hist),[hist])
-  useEffect(()=>save('dt_requests',requests),[requests])
-  useEffect(()=>save('dt_notices',notices),[notices])
-  useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally]); useEffect(()=>save('dt_users',users),[users])
+  useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally])
+
+  // Realtime data (Firestore via dbLayer; localStorage fallback inside dbLayer
+  // when Firebase is not ready). Balances/requests/notices/users are NOT kept
+  // in localStorage by the app anymore.
+  useEffect(()=>{
+    const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
+    const un1 = subscribeRequests(setRequests, onErr)
+    const un2 = subscribeNotices(setNotices, onErr)
+    const un3 = subscribeUsers(setUsers, onErr)
+    return ()=>{ un1(); un2(); un3() }
+  },[])
+  useEffect(()=>{
+    if(!session) return
+    const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
+    return subscribeUserDoc(phone, u=>{ if(u) setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive } })) }, onErr)
+  },[session, phone])
 
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
   const go = (r:string, t?:string)=>{ setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
   const logout = ()=>{ localStorage.removeItem('dt_session'); setSession(null); setAuthView('login') }
-  const registerUser = (mobile:string, name='User')=> setUsers(u=> u.some(x=>x.mobile===mobile)? u : [...u,{name,mobile}])
+  const registerUser = (mobile:string, name='User', passwordHash?:string)=>{
+    setUsers(u=> u.some(x=>x.mobile===mobile)? u : [...u,{name,mobile}])
+    dbRegisterUser(mobile, name, passwordHash).catch(e=>{ console.error(e); if(isFirebaseReady) setDbError(DB_ERROR_MSG) })
+  }
 
-  const submitRequest = (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
+  const submitRequest = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
+    if(dbError){ say(DB_ERROR_MSG); return }
     const req: Req = { ...r, id: Date.now(), userPhone: phone, status: 'Pending', date: nowStr(), ts: Date.now() }
-    setRequests(prev=>[req,...prev]); go('success')
+    try{
+      await createRequest(req)
+      if(!isFirebaseReady) setRequests(prev=>[req,...prev]) // fallback mode has no realtime feed
+      go('success')
+    }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG) }
+  }
+
+  // Returns an error string to show on the Login screen, or null on success.
+  const handleLogin = async (m:string, pw:string): Promise<string|null>=>{
+    const mobile = m.trim() || DEMO_PHONE
+    try{
+      const doc = await getUserDoc(mobile)
+      const hash = await sha256(pw)
+      if(doc?.passwordHash){
+        if(doc.passwordHash !== hash) return 'Wrong password. Please try again.'
+      }else{
+        // New account or legacy/demo doc without a password: protect it with
+        // the hash of the password just entered. Plain password never stored.
+        registerUser(mobile, doc?.name || 'User', hash)
+      }
+    }catch(e){ console.error(e); if(isFirebaseReady){ setDbError(DB_ERROR_MSG); return DB_ERROR_MSG } }
+    save('dt_session', mobile); setSession(mobile)
+    return null
   }
   const myHist: Hist[] = useMemo(()=>{
     const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status }))
@@ -110,13 +153,15 @@ export default function App(){
   // ---------- AUTH ----------
   if(!session){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
-      {authView==='login' && <Login onLogin={(m)=>{save('dt_session',m); setSession(m); registerUser(m)}} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>{save('dt_session',DEMO_PHONE); setSession(DEMO_PHONE); setRoute('helpline')}} />}
-      {authView==='signup' && <Signup back={()=>setAuthView('login')} done={(m,name)=>{save('dt_session',m); setSession(m); registerUser(m, name||'User')}} />}
+      {!!dbError && <DbBanner/>}
+      {authView==='login' && <Login onLogin={handleLogin} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>{save('dt_session',DEMO_PHONE); setSession(DEMO_PHONE); setRoute('helpline')}} />}
+      {authView==='signup' && <Signup back={()=>setAuthView('login')} done={async (m,name,pw)=>{ const mobile=m||DEMO_PHONE; const hash=await sha256(pw); save('dt_session',mobile); setSession(mobile); registerUser(mobile, name||'User', hash) }} />}
       {authView==='forgot' && <Forgot back={()=>setAuthView('login')} done={()=>setAuthView('login')} />}
     </div>
   }
 
   return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-[#f7f7f7] relative shadow-xl overflow-x-hidden pb-[76px]">
+    {!!dbError && <DbBanner/>}
     <Toast msg={toast}/>
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
     {route==='home' && <Home phone={phone} bal={bal} showBal={showBal} setShowBal={setShowBal} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
@@ -134,17 +179,18 @@ export default function App(){
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} say={say}/>}
     {route==='search' && <SearchPage query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
-    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{setUsers([...users,u]); say('User added'); go('recharge','recharge')}}/>}
+    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ if(dbError){ say(DB_ERROR_MSG); return } registerUser(u.mobile, u.name); say('User added'); go('recharge','recharge') }}/>}
     {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={users}/>}
     {route==='success' && <SuccessPage go={go}/>}
     {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone}/>}
-    {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={(amt,from)=>{ if(from==='main'){ if(amt>bal.main){say('Insufficient balance'); return} setBal(b=>({main:b.main-amt, drive:b.drive+amt})) } else { if(amt>bal.drive){say('Insufficient drive balance'); return} setBal(b=>({main:b.main+amt, drive:b.drive-amt})) } addHist('Transfer','Balance transfer',`৳${amt}`,0); say('Transfer done'); go('home','home') }}/>}
+    {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{ if(dbError){ say(DB_ERROR_MSG); return } let next: Bal; if(from==='main'){ if(amt>bal.main){say('Insufficient balance'); return} next={main:bal.main-amt, drive:bal.drive+amt} } else { if(amt>bal.drive){say('Insufficient drive balance'); return} next={main:bal.main+amt, drive:bal.drive-amt} } setBalances(prev=>({ ...prev, [phone]: next })); try{ await setBalance(phone, next) }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG); return } addHist('Transfer','Balance transfer',`৳${amt}`,0); say('Transfer done'); go('home','home') }}/>}
     {!['topup','payform'].includes(route) && <BottomNav tab={tab} go={go} openDrawer={()=>{setDrawer(true)}} setTab={setTab}/>}
   </div>
 }
 
-function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string)=>void; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void}){
-  const [m,setM]=useState(''); const [p,setP]=useState('')
+function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string,p:string)=>Promise<string|null>; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void}){
+  const [m,setM]=useState(''); const [p,setP]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
+  const submit = async ()=>{ if(busy) return; setBusy(true); setErr(''); const e = await onLogin(m, p); setBusy(false); if(e) setErr(e) }
   return <div>
     <div style={{background:G}} className="pt-12 pb-16 flex flex-col items-center relative overflow-hidden">
       <div><Logo size={110}/></div><h1 className="text-white text-[26px] font-extrabold mt-3">DreamsTelecom</h1>
@@ -153,25 +199,26 @@ function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string)=>vo
     <div className="px-6 pt-4 space-y-4">
       <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.phone}/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="flex-1 text-[16px] min-w-0"/></label>
       <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="Password" type="password" className="flex-1 text-[16px] min-w-0"/></label>
+      {!!err && <p className="text-red-600 text-sm font-semibold -mt-2">{err}</p>}
       <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">Forgot password/pin ?</button></div>
-      <button onClick={()=>onLogin(m.trim()||DEMO_PHONE)} className="w-full border border-gray-300 rounded-xl py-3.5 text-[17px] font-semibold shadow-sm" style={{color:G}}>Login</button>
+      <button onClick={submit} disabled={busy} className="w-full border border-gray-300 rounded-xl py-3.5 text-[17px] font-semibold shadow-sm disabled:opacity-60" style={{color:G}}>{busy?'Checking…':'Login'}</button>
       <p className="text-center text-[16px]">New User ? <button onClick={goSignup} style={{color:G}} className="font-bold">Sign Up</button></p>
       <div className="flex items-center gap-3 pt-2"><div className="flex-1 h-px bg-gray-300"/><span className="text-gray-500 font-semibold">Helpline</span><div className="flex-1 h-px bg-gray-300"/></div>
       <div className="grid grid-cols-4 gap-2 pb-8">
         {[['WhatsApp','#25D366'],['Telegram','#229ED9'],['Facebook','#1877F2'],['Helpline','#2f80ed']].map(([t,c])=>(
           <button key={t} onClick={goHelpline} className="border border-gray-300 rounded-xl py-3 flex flex-col items-center gap-2"><span style={{background:c}} className="w-11 h-11 rounded-lg flex items-center justify-center text-white text-lg font-bold">{t[0]}</span><span className="text-[13px] text-[#1e3a5f]">{t}</span></button>))}
       </div>
-      <p className="text-center text-xs text-gray-400 pb-4">Demo: any mobile + password works.</p>
+      <p className="text-center text-xs text-gray-400 pb-4">Use the mobile number and password you signed up with.</p>
     </div>
   </div>
 }
-function Signup({back, done}:{back:()=>void; done:(m:string,name:string)=>void}){
+function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string)=>void}){
   const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState('')
   return <div><Head title="Sign Up" back={back}/><div className="px-6 pt-6 space-y-4">
     {[['Full name',n,setN,'text'],['Mobile number',m,setM,'tel'],['Password',p,setP,'password']].map(([l,v,s,t]:any)=>(
       <label key={l} className="block"><span className="text-sm font-semibold text-gray-600">{l}</span><input value={v} onChange={(e:any)=>s(e.target.value)} type={t} className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>))}
-    <button onClick={()=>done(m||DEMO_PHONE, n)} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Create Account</button>
-    <p className="text-center text-sm text-gray-500">Account for {n||'new user'} is created locally (demo).</p></div></div>
+    <button onClick={()=>done(m||DEMO_PHONE, n, p)} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Create Account</button>
+    <p className="text-center text-sm text-gray-500">Your password is stored only as a secure hash — never in plain text.</p></div></div>
 }
 function Forgot({back, done}:{back:()=>void; done:()=>void}){
   const [m,setM]=useState(''); const [sent,setSent]=useState(false)
