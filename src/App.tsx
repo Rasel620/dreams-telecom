@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 const G = '#00b517'
 const DEMO_PHONE = '01646464646'
@@ -278,7 +279,7 @@ function Billpay({back, bal, pay, say}:{back:()=>void; bal:Bal; pay:(t:string,am
 function AddBalance({back, pick}:{back:()=>void; pick:(m:string)=>void}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
     <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
-    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{PAYMETHODS.map(m=><button key={m} onClick={()=>pick(m)} className="flex flex-col items-center gap-1 grayscale hover:grayscale-0"><span className="text-3xl">{m.includes('QR')?'▦':m.includes('Bank')||m==='DBBL'?'🏛':'💳'}</span><span className="font-extrabold text-[17px] text-center leading-tight">{m}</span></button>)}</div>
+    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{PAYMETHODS.map(m=><button key={m} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5"><span className="h-14 flex items-center justify-center bg-white"><img src={PAYMENT_METHOD_LOGOS[m]} alt={m} className="max-h-14 w-auto max-w-[130px] object-contain"/></span><span className="font-extrabold text-[17px] text-center leading-tight">{m}</span></button>)}</div>
     <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
 }
 function PayForm({method, back, done, say}:{method:string; back:()=>void; done:(amt:number,sender:string,trxid:string)=>void; say:(m:string)=>void}){
