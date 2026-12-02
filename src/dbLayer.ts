@@ -38,8 +38,9 @@
 // registerUser stores password hashes in the localStorage map `dt_pw`
 // (Record<phone,string>) so behaviour mirrors Firestore.
 // ─────────────────────────────────────────────────────────────────────────────
-import { collection, doc, getDoc, getDocs, onSnapshot, setDoc } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch } from 'firebase/firestore'
 import { db, isFirebaseReady } from './firebase'
+import { OPERATOR_LOGOS } from './operatorLogos'
 
 export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
@@ -226,6 +227,115 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
   }
   cb(lsUserDoc(phone))
   return () => {}
+}
+
+// ── Managed catalogue ────────────────────────────────────────────────────────
+// Collections (Dreams Desk app mirrors these EXACT field names):
+//   operators/{slug}   { name, logoKey, active, order }
+//   offers/{id}        { op, title, price, validity, active, order }  (Regular)
+//   drivePacks/{id}    { op, title, price, validity, active, order }  (Drive)
+//   billers/{id}       { op, title, active, order }
+//   payMethods/{slug}  { name, active, order }
+//   banners/{id}       { text, bg, active, order }
+
+export type OperatorItem = { slug: string; name: string; logoKey: string; active: boolean; order: number }
+export type OfferItem = { id: number; op: string; title: string; price: number; validity: string; active: boolean; order: number }
+export type BillerItem = { id: number; op: string; title: string; active: boolean; order: number }
+export type PayMethodItem = { slug: string; name: string; active: boolean; order: number }
+export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
+
+const slugify = (s: string) => s.toLowerCase().replace(/\+/g, '-').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+const OPERATOR_NAMES = ['GP', 'Robi', 'Airtel', 'Banglalink', 'Brilliant', 'Teletalk', 'Skitto', 'Robi+Airtel Family', 'RYZE']
+export const BUILTIN_OPERATORS: OperatorItem[] = OPERATOR_NAMES.map((name, i) => ({
+  slug: name === 'Robi+Airtel Family' ? 'robi-airtel-family' : slugify(name),
+  name,
+  logoKey: OPERATOR_LOGOS[name] ? name : '',
+  active: true,
+  order: i,
+}))
+export const BUILTIN_OFFERS: OfferItem[] = [
+  { id: 1, op: 'GP', title: '30GB + 500 min Combo', price: 498, validity: '30 days', active: true, order: 0 },
+  { id: 2, op: 'Robi', title: '20GB Internet Pack', price: 299, validity: '28 days', active: true, order: 1 },
+  { id: 3, op: 'Airtel', title: '15GB + 300 min', price: 348, validity: '30 days', active: true, order: 2 },
+  { id: 4, op: 'Banglalink', title: '40GB Mega Pack', price: 599, validity: '30 days', active: true, order: 3 },
+]
+export const BUILTIN_DRIVE: OfferItem[] = [
+  { id: 5, op: 'GP', title: 'Drive: 50GB Special', price: 648, validity: '30 days', active: true, order: 0 },
+  { id: 6, op: 'Robi', title: 'Drive: 25GB + 600 min', price: 448, validity: '30 days', active: true, order: 1 },
+  { id: 7, op: 'Teletalk', title: '10GB Student Pack', price: 149, validity: '15 days', active: true, order: 2 },
+  { id: 8, op: 'Skitto', title: 'Drive: 12GB Social', price: 199, validity: '30 days', active: true, order: 3 },
+]
+export const BUILTIN_BILLERS: BillerItem[] = [
+  { id: 1, op: 'Electricity', title: 'Palli Bidyut Bill Pay', active: true, order: 0 },
+  { id: 2, op: 'Gas', title: 'Titas Gas Bill Pay', active: true, order: 1 },
+  { id: 3, op: 'Water', title: 'WASA Bill Pay', active: true, order: 2 },
+  { id: 4, op: 'Internet', title: 'Broadband Bill Pay', active: true, order: 3 },
+]
+const PAYMETHOD_NAMES = ['Rocket Personal', 'Nagad Personal', 'Upay Personal', 'bKash Personal', 'bKash Agent', 'Nagad Agent', 'Rocket Agent', 'Bangla QR', 'Cellfin', 'bKash Manual', 'Islami Bank', 'DBBL']
+export const BUILTIN_PAYMETHODS: PayMethodItem[] = PAYMETHOD_NAMES.map((name, i) => ({ slug: slugify(name), name, active: true, order: i }))
+export const BUILTIN_BANNERS: BannerItem[] = [
+  { id: 1, text: 'LOADING...', bg: '#0a1f0a', active: true, order: 0 },
+  { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', active: true, order: 1 },
+  { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', active: true, order: 2 },
+]
+
+const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0)
+
+function subscribeCatalog<T extends { order?: number }>(colName: string, fallback: T[], mapDoc: (id: string, data: Record<string, unknown>) => T, cb: (items: T[]) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    return onSnapshot(collection(db, colName),
+      snap => cb(snap.docs.map(d => mapDoc(d.id, d.data() as Record<string, unknown>)).sort(byOrder)),
+      err => onErr(err))
+  }
+  cb([...fallback].sort(byOrder))
+  return () => {}
+}
+
+export function subscribeOperators(cb: (items: OperatorItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<OperatorItem>('operators', BUILTIN_OPERATORS,
+    (id, d) => ({ slug: id, name: (d.name as string) ?? id, logoKey: (d.logoKey as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+}
+export function subscribeOffers(cb: (items: OfferItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<OfferItem>('offers', BUILTIN_OFFERS,
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+}
+export function subscribeDrivePacks(cb: (items: OfferItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<OfferItem>('drivePacks', BUILTIN_DRIVE,
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+}
+export function subscribeBillers(cb: (items: BillerItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<BillerItem>('billers', BUILTIN_BILLERS,
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+}
+export function subscribePayMethods(cb: (items: PayMethodItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<PayMethodItem>('payMethods', BUILTIN_PAYMETHODS,
+    (id, d) => ({ slug: id, name: (d.name as string) ?? id, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+}
+export function subscribeBanners(cb: (items: BannerItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<BannerItem>('banners', BUILTIN_BANNERS,
+    (id, d) => ({ id: Number(id), text: (d.text as string) ?? '', bg: (d.bg as string) ?? '#14532d', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+}
+
+/** Firestore mode only: seed each catalogue collection with the built-ins if
+ *  (and only if) it is completely empty. Safe to call repeatedly. */
+export async function ensureCatalogSeed(): Promise<void> {
+  if (!isFirebaseReady || !db) return
+  const jobs: { col: string; docs: { id: string; data: Record<string, unknown> }[] }[] = [
+    { col: 'operators', docs: BUILTIN_OPERATORS.map(o => ({ id: o.slug, data: { name: o.name, logoKey: o.logoKey, active: o.active, order: o.order } })) },
+    { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, active: o.active, order: o.order } })) },
+    { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, active: o.active, order: o.order } })) },
+    { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, active: b.active, order: b.order } })) },
+    { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, active: p.active, order: p.order } })) },
+    { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },
+  ]
+  for (const job of jobs) {
+    const snap = await getDocs(collection(db, job.col))
+    if (!snap.empty) continue
+    const batch = writeBatch(db)
+    job.docs.forEach(d => batch.set(doc(db!, job.col, d.id), d.data))
+    await batch.commit()
+  }
 }
 
 export function subscribeUsers(cb: (users: UserT[]) => void, onErr: (e: Error) => void): () => void {

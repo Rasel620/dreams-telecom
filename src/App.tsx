@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
-import { createRequest, getUserDoc, registerUser as dbRegisterUser, setBalance, sha256, subscribeNotices, subscribeRequests, subscribeUserDoc, subscribeUsers } from './dbLayer'
+import { OPERATOR_LOGOS } from './operatorLogos'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createRequest, ensureCatalogSeed, getUserDoc, registerUser as dbRegisterUser, setBalance, sha256, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequests, subscribeUserDoc, subscribeUsers, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem } from './dbLayer'
 import { isFirebaseReady } from './firebase'
 
 const DB_ERROR_MSG = "Database isn't reachable — check your internet connection, or the database may not be set up yet. Your actions won't be saved right now."
@@ -16,24 +17,7 @@ type Req = { id: number; type: string; userPhone: string; title: string; detail:
 type NoticeT = { id: number; title: string; text: string; date: string }
 type UserT = { name: string; mobile: string }
 
-const OPERATORS = ['GP','Robi','Airtel','Banglalink','Brilliant','Teletalk','Skitto','Robi+Airtel Family','RYZE']
-const OFFERS: Offer[] = [
-  { id:1, op:'GP', title:'30GB + 500 min Combo', price:498, validity:'30 days', kind:'Regular offer' },
-  { id:2, op:'Robi', title:'20GB Internet Pack', price:299, validity:'28 days', kind:'Regular offer' },
-  { id:3, op:'Airtel', title:'15GB + 300 min', price:348, validity:'30 days', kind:'Regular offer' },
-  { id:4, op:'Banglalink', title:'40GB Mega Pack', price:599, validity:'30 days', kind:'Regular offer' },
-  { id:5, op:'GP', title:'Drive: 50GB Special', price:648, validity:'30 days', kind:'Drive' },
-  { id:6, op:'Robi', title:'Drive: 25GB + 600 min', price:448, validity:'30 days', kind:'Drive' },
-  { id:7, op:'Teletalk', title:'10GB Student Pack', price:149, validity:'15 days', kind:'Drive' },
-  { id:8, op:'Skitto', title:'Drive: 12GB Social', price:199, validity:'30 days', kind:'Drive' },
-]
-const BILLS = [
-  { id:1, op:'Electricity', title:'Palli Bidyut Bill Pay' },
-  { id:2, op:'Gas', title:'Titas Gas Bill Pay' },
-  { id:3, op:'Water', title:'WASA Bill Pay' },
-  { id:4, op:'Internet', title:'Broadband Bill Pay' },
-]
-const PAYMETHODS = ['Rocket Personal','Nagad Personal','Upay Personal','bKash Personal','bKash Agent','Nagad Agent','Rocket Agent','Bangla QR','Cellfin','bKash Manual','Islami Bank','DBBL']
+const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, validity: o.validity, kind })
 const DEFAULT_NOTICE: NoticeT = { id: 1, title: 'আলহামদুলিল্লাহ ড্রাইভ চালু', text: 'নতুনরা ভিডিও দেখুন- https://youtu.be/GPxJsqtjtAw', date: '02-12-2026 10:03 AM' }
 
 function load<T>(k:string, d:T):T { try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d }catch{ return d } }
@@ -78,6 +62,12 @@ export default function App(){
   const [shop, setShop] = useState(()=>load('dt_shop',''))
   const [tally, setTally] = useState<{id:number;name:string;amount:number;note:string}[]>(()=>load('dt_tally',[]))
   const [users, setUsers] = useState<UserT[]>([])
+  const [operators, setOperators] = useState<OperatorItem[]>(BUILTIN_OPERATORS)
+  const [regOffers, setRegOffers] = useState<OfferItem[]>(BUILTIN_OFFERS)
+  const [driveOffers, setDriveOffers] = useState<OfferItem[]>(BUILTIN_DRIVE)
+  const [billers, setBillers] = useState<BillerItem[]>(BUILTIN_BILLERS)
+  const [payMethods, setPayMethods] = useState<PayMethodItem[]>(BUILTIN_PAYMETHODS)
+  const [banners, setBanners] = useState<BannerItem[]>(BUILTIN_BANNERS)
   const [dbError, setDbError] = useState('')
   const [showBal, setShowBal] = useState(false)
   const [toast, setToast] = useState('')
@@ -99,10 +89,18 @@ export default function App(){
   // in localStorage by the app anymore.
   useEffect(()=>{
     const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
+    ensureCatalogSeed().catch(onErr)
     const un1 = subscribeRequests(setRequests, onErr)
     const un2 = subscribeNotices(setNotices, onErr)
     const un3 = subscribeUsers(setUsers, onErr)
-    return ()=>{ un1(); un2(); un3() }
+    const keep = <T,>(set: (v: T[]) => void) => (list: T[]) => { if (list.length) set(list) }
+    const un4 = subscribeOperators(keep(setOperators), onErr)
+    const un5 = subscribeOffers(keep(setRegOffers), onErr)
+    const un6 = subscribeDrivePacks(keep(setDriveOffers), onErr)
+    const un7 = subscribeBillers(keep(setBillers), onErr)
+    const un8 = subscribePayMethods(keep(setPayMethods), onErr)
+    const un9 = subscribeBanners(keep(setBanners), onErr)
+    return ()=>{ un1(); un2(); un3(); un4(); un5(); un6(); un7(); un8(); un9() }
   },[])
   useEffect(()=>{
     if(!session) return
@@ -165,20 +163,20 @@ export default function App(){
     <Toast msg={toast}/>
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
     {route==='home' && <Home phone={phone} bal={bal} showBal={showBal} setShowBal={setShowBal} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
-    {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={users}/>}
-    {route==='operator' && <OperatorPage back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
+    {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={users} banners={banners.filter(b=>b.active!==false)}/>}
+    {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
     {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
-    {route==='offers' && <OfferList title="Regular offer" kind="Regular offer" back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op })} />}
-    {route==='drive' && <OfferList title="Drive" kind="Drive" back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op })} useDrive/>}
-    {route==='billpay' && <Billpay back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc })} say={say}/>}
-    {route==='addbalance' && <AddBalance back={()=>go('home','home')} pick={(m)=>{setPayMethod(m); go('payform')}}/>}
+    {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op })} />}
+    {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op })} useDrive/>}
+    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc })} say={say}/>}
+    {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false).map(p=>p.name)} back={()=>go('home','home')} pick={(m)=>{setPayMethod(m); go('payform')}}/>}
     {route==='payform' && <PayForm method={payMethod} back={()=>go('addbalance')} say={say} done={(amt,sender,trxid)=>submitRequest({ type:'Add Balance', title:`Add balance — ${payMethod}`, detail:`${payMethod} • From ${sender} • TrxID ${trxid}`, amount:amt, kind:'main', credit:true, method:payMethod, sender, trxid })}/>}
     {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} say={say}/>}
-    {route==='search' && <SearchPage query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
+    {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
     {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ if(dbError){ say(DB_ERROR_MSG); return } registerUser(u.mobile, u.name); say('User added'); go('recharge','recharge') }}/>}
     {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={users}/>}
     {route==='success' && <SuccessPage go={go}/>}
@@ -264,25 +262,32 @@ function Home({phone, bal, showBal, setShowBal, hist, go, openDrawer}:{phone:str
   return <div><TopBar phone={phone} go={go} openDrawer={openDrawer}/>
     <BalanceCards bal={bal} showBal={showBal} setShowBal={setShowBal} go={go}/>
     <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
-    <QuickTiles items={['Recharge','Regular offer','Drive']} go={go}/>
+    <QuickTiles items={['Recharge','Regular offer','Drive','Billpay']} go={go}/>
     <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg flex items-center gap-2">History <I d={P.refresh} size={20}/></h2><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">See All</button></div>
     <HistList hist={hist} limit={5}/>
   </div>
 }
-function RechargePage({go, slide, setSlide, users}:{go:(r:string,t?:string)=>void; slide:number; setSlide:(n:number)=>void; users:UserT[]}){
-  const banners=[{t:'LOADING...',bg:'#0a1f0a'},{t:'ড্রাইভ অফার চালু হয়েছে!',bg:'#14532d'},{t:'Recharge 24/7 — Fast & Safe',bg:'#1e3a5f'}]
+function RechargePage({go, slide, setSlide, users, banners: bannerItems}:{go:(r:string,t?:string)=>void; slide:number; setSlide:(n:number)=>void; users:UserT[]; banners:BannerItem[]}){
+  const banners=(bannerItems.length? bannerItems : BUILTIN_BANNERS).map(b=>({t:b.text,bg:b.bg}))
+  const cur=banners[slide % banners.length]
   return <div>
     <div className="px-4 pt-3"><h1 className="font-bold text-lg">Recharge and Service</h1></div>
-    <div className="px-3 mt-2"><div className="rounded-2xl h-[150px] flex items-center justify-center text-center px-6 transition-all" style={{background:banners[slide].bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{banners[slide].t}</span></div>
+    <div className="px-3 mt-2"><div className="rounded-2xl h-[150px] flex items-center justify-center text-center px-6 transition-all" style={{background:cur.bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{cur.t}</span></div>
     <div className="flex justify-center gap-2 mt-2">{banners.map((_,i)=><button key={i} onClick={()=>setSlide(i)} className="w-2.5 h-2.5 rounded-full" style={{background: i===slide?G:'#ccc'}}/>)}</div></div>
     <h2 className="px-4 text-gray-500 font-semibold mt-4 mb-2">Quick Link <span className="text-xs font-normal">({users.length} saved user{users.length!==1?'s':''})</span></h2>
     <div className="space-y-2.5 pb-4"><QuickTiles items={['Add user','My user']} go={go}/><QuickTiles items={['Recharge','Regular offer','Drive','Billpay','History']} go={go}/></div>
   </div>
 }
-function OperatorPage({back, pick}:{back:()=>void; pick:(op:string)=>void}){
+function OperatorPage({back, pick, operators}:{back:()=>void; pick:(op:string)=>void; operators:OperatorItem[]}){
   return <div><Head title="Operator" back={back}/><div className="grid grid-cols-4 gap-2.5 p-3">
-    {OPERATORS.map(op=><button key={op} onClick={()=>pick(op)} className="bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center"><span className="w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-white text-sm" style={{background: op==='GP'?'#00a9e0':op==='Robi'?'#ed1c24':op==='Airtel'?'#e40000':op==='Banglalink'?'#f26522':'#0e9f8a'}}>{op.slice(0,2).toUpperCase()}</span><span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op}</span></button>)}
-  </div><p className="text-center text-xs text-gray-400 px-6">Operator names shown as styled text tiles (demo).</p></div>
+    {operators.map(op=>{ const logo = OPERATOR_LOGOS[op.logoKey || op.name]; return <button key={op.slug} onClick={()=>pick(op.name)} className="bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center">
+      {op.name==='Robi+Airtel Family' && OPERATOR_LOGOS['Robi'] && OPERATOR_LOGOS['Airtel']
+        ? <span className="flex items-center justify-center gap-1 h-11 w-full bg-white rounded overflow-hidden"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="h-11 max-w-[48%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="h-11 max-w-[48%] object-contain"/></span>
+        : logo
+        ? <img src={logo} alt={op.name} className="h-11 w-full object-contain bg-white rounded"/>
+        : <span className="w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-white text-sm" style={{background: op.name==='GP'?'#00a9e0':op.name==='Robi'?'#ed1c24':op.name==='Airtel'?'#e40000':op.name==='Banglalink'?'#f26522':'#0e9f8a'}}>{op.name.slice(0,2).toUpperCase()}</span>}
+      <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op.name}</span></button>})}
+  </div></div>
 }
 function Topup({operator, back, bal, done, say}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void}){
   const [num,setNum]=useState(''); const [amt,setAmt]=useState('20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
@@ -306,27 +311,27 @@ function Topup({operator, back, bal, done, say}:{operator:string; back:()=>void;
     </div>}
   </div>
 }
-function OfferList({title, kind, back, bal, buy, useDrive}:{title:string; kind:string; back:()=>void; bal:Bal; buy:(o:Offer)=>void; useDrive?:boolean}){
-  const [q,setQ]=useState(''); const list=OFFERS.filter(o=>o.kind===kind && (o.title+o.op).toLowerCase().includes(q.toLowerCase()))
+function OfferList({title, offers, back, bal, buy, useDrive}:{title:string; offers:Offer[]; back:()=>void; bal:Bal; buy:(o:Offer)=>void; useDrive?:boolean}){
+  const [q,setQ]=useState(''); const list=offers.filter(o=>(o.title+o.op).toLowerCase().includes(q.toLowerCase()))
   return <div><Head title={title} back={back}/>
     <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${bal.drive}`:`Main balance: ৳${bal.main}`} • Buying sends a request — balance is deducted after approval.</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
     <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex justify-between gap-3"><div className="min-w-0"><div className="font-bold">{o.title}</div><div className="text-sm text-gray-500">{o.op} • Validity {o.validity}</div></div><div className="text-right shrink-0"><div className="font-extrabold" style={{color:G}}>৳{o.price}</div><button onClick={()=>buy(o)} style={{background:G}} className="text-white text-sm font-bold px-4 py-1.5 rounded-full mt-1">Request</button></div></div>)}</div></div>
 }
-function Billpay({back, bal, pay, say}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string)=>void; say:(m:string)=>void}){
+function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string)=>void; say:(m:string)=>void; billers:BillerItem[]}){
   const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
   if(sel) return <div><Head title={sel} back={()=>setSel('')}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
     <p className="text-sm text-gray-500">Main balance: ৳{bal.main} • Payment is sent as a request and deducted after approval.</p>
     <input value={acc} onChange={e=>setAcc(e.target.value)} placeholder="Account / meter number" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
     <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
     <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} pay(sel,+amt,acc)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
-  return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{BILLS.map(b=><button key={b.id} onClick={()=>setSel(b.title)} className="w-full bg-white rounded-2xl shadow-sm border p-4 text-left"><div className="font-bold">{b.title}</div><div className="text-sm text-gray-500">{b.op} • Pay from main balance</div></button>)}</div></div>
+  return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=><button key={b.id} onClick={()=>setSel(b.title)} className="w-full bg-white rounded-2xl shadow-sm border p-4 text-left"><div className="font-bold">{b.title}</div><div className="text-sm text-gray-500">{b.op} • Pay from main balance</div></button>)}</div></div>
 }
-function AddBalance({back, pick}:{back:()=>void; pick:(m:string)=>void}){
+function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:string)=>void; methods:string[]}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
     <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
-    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{PAYMETHODS.map(m=><button key={m} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5"><span className="h-14 flex items-center justify-center bg-white"><img src={PAYMENT_METHOD_LOGOS[m]} alt={m} className="max-h-14 w-auto max-w-[130px] object-contain"/></span><span className="font-extrabold text-[17px] text-center leading-tight">{m}</span></button>)}</div>
+    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m]; return <button key={m} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5">{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m}</span></button> })}</div>
     <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
 }
 function PayForm({method, back, done, say}:{method:string; back:()=>void; done:(amt:number,sender:string,trxid:string)=>void; say:(m:string)=>void}){
@@ -368,8 +373,8 @@ function HelplinePage({back, say}:{back:()=>void; say:(m:string)=>void}){
     <div className="space-y-3">{rows.map(r=><button key={r} onClick={()=>say(`${r} — demo link`)} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><span style={{background:G}} className="w-[52px] h-[52px] rounded-full flex items-center justify-center text-white text-xl font-bold shrink-0">{r==='Call Support'?'📞':r==='Whatsapp'?'💬':r==='Telegram'?'✈':r==='Facebook'?'f':r==='Youtube'?'▶':'🎧'}</span><span className="text-[19px]">{r}</span></button>)}</div>
     <button onClick={back} className="mt-6 text-gray-500 underline">Back</button></div></div>
 }
-function SearchPage({query, setQuery, hist, go, back}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; go:(r:string)=>void; back:()=>void}){
-  const offers = OFFERS.filter(o=>(o.title+o.op+o.kind).toLowerCase().includes(query.toLowerCase()))
+function SearchPage({query, setQuery, hist, go, back, offers: allOffers}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; go:(r:string)=>void; back:()=>void; offers:Offer[]}){
+  const offers = allOffers.filter(o=>(o.title+o.op+o.kind).toLowerCase().includes(query.toLowerCase()))
   const hs = hist.filter(h=>(h.title+h.detail).toLowerCase().includes(query.toLowerCase()))
   const empty = query.trim() && !offers.length && !hs.length
   return <div><div style={{background:G}} className="p-3 sticky top-0 z-20"><div className="bg-white rounded-xl flex items-center px-4 py-3 gap-2"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search" className="flex-1 min-w-0 text-[17px]"/><I d={P.search} size={28}/></div></div>
