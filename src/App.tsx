@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createHeldRequest, createRequest, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type UserDoc } from './dbLayer'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, createHeldRequest, createRequest, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type UserDoc } from './dbLayer'
 import { normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -106,6 +106,7 @@ export default function App(){
   const [billers, setBillers] = useState<BillerItem[]>(BUILTIN_BILLERS)
   const [payMethods, setPayMethods] = useState<PayMethodItem[]>(BUILTIN_PAYMETHODS)
   const [banners, setBanners] = useState<BannerItem[]>(BUILTIN_BANNERS)
+  const [support, setSupport] = useState<SupportContacts>({ ...EMPTY_SUPPORT })
   const [dbError, setDbError] = useState('')
   const [showMain, setShowMain] = useState(false)
   const [showDrive, setShowDrive] = useState(false)
@@ -177,7 +178,8 @@ export default function App(){
     const un7 = subscribeBillers(keep(setBillers), onErr)
     const un8 = subscribePayMethods(keep(setPayMethods), onErr)
     const un9 = subscribeBanners(keep(setBanners), onErr)
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9() }
+    const un10 = subscribeSupport(setSupport, onErr)
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10() }
   },[stage, phone])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -334,7 +336,7 @@ export default function App(){
       {authView==='login' && <Login onLogin={handleLogin} externalErr={authError} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>setAuthView('helpline')} />}
       {authView==='signup' && <Signup back={()=>setAuthView('login')} done={handleSignup} />}
       {authView==='forgot' && <Forgot back={()=>setAuthView('login')} />}
-      {authView==='helpline' && <HelplinePage back={()=>setAuthView('login')} say={say} />}
+      {authView==='helpline' && <HelplinePage back={()=>setAuthView('login')} support={support} loggedIn={false} />}
     </div>
   }
 
@@ -377,7 +379,7 @@ export default function App(){
     {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
-    {route==='helpline' && <HelplinePage back={()=>go('home','home')} say={say}/>}
+    {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
     {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
     {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ addContact(u); say('User added'); go('recharge','recharge') }}/>}
     {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts}/>}
@@ -783,10 +785,51 @@ function NoticePage({notices, back}:{notices:NoticeT[]; back:()=>void}){
     {!notices.length && <p className="text-center text-gray-500 py-14">No items to display</p>}
     <button onClick={back} className="block mx-auto mt-3 bg-white rounded-full px-8 py-2.5 font-semibold shadow">Back</button></div>
 }
-function HelplinePage({back, say}:{back:()=>void; say:(m:string)=>void}){
-  const rows=['Call Support','Whatsapp','Telegram','Facebook','Youtube','Chat']
+/** wa.me wants the number in international format with no '+': a BD local
+ *  01… number becomes 8801…; a number already starting 880 is kept as-is. */
+function waLink(raw:string): string {
+  let d = raw.replace(/\D/g,'')
+  if(d.startsWith('0')) d = '880' + d.slice(1)
+  return d ? `https://wa.me/${d}` : ''
+}
+/** Accepts a full t.me URL, a t.me/name link, or a plain @username. */
+function tgLink(raw:string): string {
+  const v = raw.trim()
+  if(!v) return ''
+  if(/^https?:\/\//i.test(v)) return v
+  const name = v.replace(/^@+/,'').replace(/^t\.me\//i,'')
+  return name ? `https://t.me/${name}` : ''
+}
+/** Facebook / YouTube: use the stored URL as-is; add https:// when the admin
+ *  pasted a bare domain. */
+function webLink(raw:string): string {
+  const v = raw.trim()
+  if(!v) return ''
+  return /^https?:\/\//i.test(v) ? v : `https://${v}`
+}
+function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportContacts; loggedIn:boolean}){
+  const wa = waLink(support.whatsapp)
+  const tg = tgLink(support.telegram)
+  const callHref = support.call.trim() ? `tel:${support.call.trim()}` : ''
+  // Chat goes to the richest staffed channel available: WhatsApp first,
+  // then Telegram, then a plain phone call.
+  const rows: {label:string; icon:string; href:string}[] = [
+    { label:'Call Support', icon:'📞', href: callHref },
+    { label:'Whatsapp', icon:'💬', href: wa },
+    { label:'Telegram', icon:'✈', href: tg },
+    { label:'Facebook', icon:'f', href: webLink(support.facebook) },
+    { label:'Youtube', icon:'▶', href: webLink(support.youtube) },
+    { label:'Chat', icon:'🎧', href: wa || tg || callHref },
+  ]
   return <div className="bg-[#f1f2f4] min-h-[100dvh] -mb-[76px]"><div className="p-4"><h1 className="text-2xl font-extrabold mb-4" style={{color:G}}>Helpline</h1>
-    <div className="space-y-3">{rows.map(r=><button key={r} onClick={()=>say(`${r} — demo link`)} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><span style={{background:G}} className="w-[52px] h-[52px] rounded-full flex items-center justify-center text-white text-xl font-bold shrink-0">{r==='Call Support'?'📞':r==='Whatsapp'?'💬':r==='Telegram'?'✈':r==='Facebook'?'f':r==='Youtube'?'▶':'🎧'}</span><span className="text-[19px]">{r}</span></button>)}</div>
+    {!loggedIn
+      ? <div className="bg-white rounded-2xl shadow-sm p-5 text-center space-y-2">
+          <p className="text-[17px] font-bold text-gray-700">Login-এর পর Helpline পাবেন</p>
+          <p className="text-sm text-gray-500 leading-relaxed">সাপোর্টের সাথে যোগাযোগ করতে আগে Login করুন। Login-এর পর এই Helpline থেকেই Call, WhatsApp, Telegram — সব মাধ্যমে আমাদের সাথে কথা বলতে পারবেন।</p>
+        </div>
+      : <div className="space-y-3">{rows.map(r=> r.href
+          ? <a key={r.label} href={r.href} {...(r.href.startsWith('tel:') ? {} : { target:'_blank', rel:'noreferrer' })} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><span style={{background:G}} className="w-[52px] h-[52px] rounded-full flex items-center justify-center text-white text-xl font-bold shrink-0">{r.icon}</span><span className="text-[19px]">{r.label}</span></a>
+          : <div key={r.label} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 text-left opacity-55"><span className="w-[52px] h-[52px] rounded-full bg-gray-300 flex items-center justify-center text-white text-xl font-bold shrink-0">{r.icon}</span><span className="text-[19px] text-gray-500">{r.label}</span><span className="ml-auto text-sm font-semibold text-gray-400 shrink-0">শীঘ্রই আসছে</span></div>)}</div>}
     <button onClick={back} className="mt-6 text-gray-500 underline">Back</button></div></div>
 }
 function SearchPage({query, setQuery, hist, go, back, offers: allOffers}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; go:(r:string)=>void; back:()=>void; offers:Offer[]}){

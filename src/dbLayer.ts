@@ -21,6 +21,9 @@
 //     notices/{id}         doc id = String(notice.id). Fields: title, text, date.
 //     adjustments/{id}     doc id = String(adj.id). Written by the Dreams Desk
 //                          app only; the user app never touches this collection.
+//     config/support       Helpline contacts { call, whatsapp, telegram,
+//                          facebook, youtube } — written by Dreams Desk
+//                          (Settings tab), read by the Helpline page.
 //
 //   localStorage fallback keys (unchanged from the current app):
 //     dt_users, dt_balances (Record<phone,{main,drive}>), dt_balance (legacy),
@@ -408,6 +411,28 @@ export function subscribeNotices(cb: (notices: NoticeT[]) => void, onErr: (e: Er
   }
   const list = load<NoticeT[]>('dt_notices', [DEFAULT_NOTICE])
   cb(list.length ? list : [DEFAULT_NOTICE])
+  return () => {}
+}
+
+// ── Support contacts (Helpline) ─────────────────────────────────────────────
+// Stored at config/support and maintained by the admin in Dreams Desk →
+// Settings. Every field is optional; '' means that channel is not set yet
+// and the Helpline shows it as "শীঘ্রই আসছে" instead of a dead link.
+export type SupportContacts = { call: string; whatsapp: string; telegram: string; facebook: string; youtube: string }
+export const EMPTY_SUPPORT: SupportContacts = { call: '', whatsapp: '', telegram: '', facebook: '', youtube: '' }
+
+function toSupport(data: Record<string, unknown> | undefined): SupportContacts {
+  const s = (v: unknown) => (typeof v === 'string' ? v : '')
+  return { call: s(data?.call), whatsapp: s(data?.whatsapp), telegram: s(data?.telegram), facebook: s(data?.facebook), youtube: s(data?.youtube) }
+}
+
+export function subscribeSupport(cb: (s: SupportContacts) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    return onSnapshot(doc(db, 'config', 'support'),
+      snap => cb(snap.exists() ? toSupport(snap.data() as Record<string, unknown>) : { ...EMPTY_SUPPORT }),
+      err => onErr(err))
+  }
+  cb(load<SupportContacts>('dt_support', { ...EMPTY_SUPPORT }))
   return () => {}
 }
 
