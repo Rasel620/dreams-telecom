@@ -3,6 +3,7 @@ import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
 import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createHeldRequest, createRequest, ensureUserProfile, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type UserDoc } from './dbLayer'
+import { validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
 import { isFirebaseReady } from './firebase'
@@ -69,6 +70,9 @@ export default function App(){
   const [pinGateValue, setPinGateValue] = useState('')
   const [pinGateError, setPinGateError] = useState('')
   const [pinGateBusy, setPinGateBusy] = useState(false)
+  const [numGate, setNumGate] = useState<{offer:Offer; type:'Regular Offer'|'Drive'; kind:'main'|'drive'}|null>(null)
+  const [numGateValue, setNumGateValue] = useState('')
+  const [numGateError, setNumGateError] = useState('')
   const [authView, setAuthView] = useState<'login'|'signup'|'forgot'|'helpline'>('login')
   const [route, setRoute] = useState<string>('home')
   const [tab, setTab] = useState('home')
@@ -180,6 +184,23 @@ export default function App(){
       if(!ok){ setPinGateError('Wrong PIN'); setPinGateBusy(false); return }
       const run = pinGate.run; setPinGate(null); setPinGateValue(''); run()
     }catch(e){ console.error(e); setPinGateError('Could not verify PIN. Please try again.'); setPinGateBusy(false) }
+  }
+
+  // Drive packs / Regular Offers: ask for the target number first and check
+  // its prefix against the offer's operator, then the PIN gate; the number
+  // is validated again inside the submit action before the request is made.
+  const openNumGate = (offer:Offer, type:'Regular Offer'|'Drive', kind:'main'|'drive')=>{ setNumGate({offer, type, kind}); setNumGateValue(''); setNumGateError('') }
+  const confirmNumGate = ()=>{
+    if(!numGate) return
+    const v = validateTargetNumber(numGateValue, numGate.offer.op)
+    if(!v.ok){ setNumGateError(v.error); return }
+    const g = numGate; const num = v.number
+    setNumGate(null); setNumGateValue(''); setNumGateError('')
+    requirePin(`Buy ${g.offer.title} for ${num} — ৳${g.offer.price}`, ()=>{
+      const v2 = validateTargetNumber(num, g.offer.op)
+      if(!v2.ok){ say(v2.error); return }
+      submitRequest({ type: g.type, title: g.offer.title, detail: `${num} • ${g.offer.op} • ${g.offer.validity} • ৳${g.offer.price}`, amount: g.offer.price, kind: g.kind, target: num, operator: g.offer.op })
+    })
   }
 
   const submitRequestQuiet = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>): Promise<boolean>=>{
@@ -308,13 +329,22 @@ export default function App(){
         <button onClick={confirmPinGate} disabled={pinGateBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{pinGateBusy?'Checking…':'Confirm'}</button>
         <button onClick={()=>setPinGate(null)} disabled={pinGateBusy} className="w-full text-gray-500 py-1">Cancel</button>
       </div></div>}
+    {numGate && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>setNumGate(null)}/>
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
+        <h2 className="font-bold text-lg">Enter mobile number</h2>
+        <p className="text-sm text-gray-600">{numGate.offer.title} — <b>{numGate.offer.op}</b> • ৳{numGate.offer.price}<br/>যে নম্বরে প্যাকটি পাঠাতে চান সেটি দিন। নম্বরটি {numGate.offer.op}-এর হতে হবে।</p>
+        <input value={numGateValue} onChange={e=>setNumGateValue(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/>
+        {!!numGateError && <p className="text-red-600 text-sm font-semibold">{numGateError}</p>}
+        <button onClick={confirmNumGate} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Continue</button>
+        <button onClick={()=>setNumGate(null)} className="w-full text-gray-500 py-1">Cancel</button>
+      </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
     {route==='home' && <Home phone={phone} bal={bal} showBal={showBal} setShowBal={setShowBal} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
     {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
     {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
     {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
-    {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>requirePin(`Buy ${o.title} for ৳${o.price}`, ()=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op }))} />}
-    {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>requirePin(`Buy ${o.title} for ৳${o.price}`, ()=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op }))} useDrive/>}
+    {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>openNumGate(o,'Regular Offer','main')} />}
+    {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>openNumGate(o,'Drive','drive')} useDrive/>}
     {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc }))} say={say}/>}
     {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
     {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })}/>}
@@ -484,7 +514,7 @@ function OperatorPage({back, pick, operators}:{back:()=>void; pick:(op:string)=>
 }
 function Topup({operator, back, bal, done, say, verify}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>}){
   const [num,setNum]=useState(''); const [amt,setAmt]=useState('20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
-  const next=()=>{ if(num.replace(/\D/g,'').length<11){say('Enter a valid 11-digit number'); return} if(!amt||+amt<=0){say('Enter amount'); return} setStep(2) }
+  const next=()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){say(v.error); return} setNum(v.number); if(!amt||+amt<=0){say('Enter amount'); return} setStep(2) }
   return <div className="pb-20"><Head title="Topup" back={back}/>
     {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
       <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {operator?`• ${operator}`:''}</span><I d={P.plus} size={26}/></div>
@@ -499,7 +529,7 @@ function Topup({operator, back, bal, done, say, verify}:{operator:string; back:(
       <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{operator||'Auto-detect'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{availMain(bal)}</p>
       <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">{HOLD_NOTE}</p>
       <input value={pin} onChange={e=>setPin(e.target.value)} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-      <button onClick={async ()=>{ if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, num, operator) }} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button>
+      <button onClick={async ()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){ say(v.error); setStep(1); return } if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, v.number, operator) }} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button>
       <button onClick={()=>setStep(1)} className="w-full text-gray-500">Back</button>
     </div>}
   </div>
