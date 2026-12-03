@@ -70,17 +70,23 @@ const P = {
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2',
 }
 function Logo({size=64}:{size?:number}){ return <div style={{width:size,height:size,borderRadius:'50%',background:'#fff',border:'3px solid #7dd3fc',flexShrink:0,overflow:'hidden'}}><img src={APP_LOGO} alt="DreamsTelecom" style={{width:'100%',height:'100%',objectFit:'cover',display:'block'}}/></div> }
+/** One lifted + green-ring look for every pointer state of a circular
+ *  tile, so touch users (no mouse hover on phones) get the same glow:
+ *  hover (desktop), :active while a finger/mouse presses, and
+ *  :focus-visible / :focus-within so a tapped tile STAYS highlighted —
+ *  a tapped button keeps focus on mobile until the user taps elsewhere.
+ *  The ring doubles as the visible focus indicator (see index.css). */
+const CIRCLE_STATE = 'group-hover:ring-2 group-hover:ring-[#00b517] group-hover:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-hover:-translate-y-1 group-hover:scale-105 group-active:ring-2 group-active:ring-[#00b517] group-active:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-active:-translate-y-1 group-active:scale-105 group-focus-visible:ring-2 group-focus-visible:ring-[#00b517] group-focus-visible:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-focus-visible:-translate-y-1 group-focus-visible:scale-105 group-focus-within:ring-2 group-focus-within:ring-[#00b517] group-focus-within:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-focus-within:-translate-y-1 group-focus-within:scale-105'
 /** Shared circular-badge language (payment methods, operator grids,
  *  quick links, offer choosers, billpay, helpline, drawer): a white
  *  circle with a soft shadow and hairline border holding a centred
- *  logo/icon. The parent tile needs the `group` class — on hover the
- *  circle lifts with a green ring, on touch press it dips. */
+ *  logo/icon. The parent tile needs the `group` class. */
 function CircleBadge({size=56, children}:{size?:number; children:ReactNode}){
-  return <span className="rounded-full bg-white shadow-md border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 transition-all duration-200 group-hover:-translate-y-1 group-hover:scale-105 group-hover:ring-2 group-hover:ring-[#00b517] group-hover:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-active:scale-95" style={{width:size, height:size}}>{children}</span>
+  return <span className={`dt-circle rounded-full bg-white shadow-md border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 transition-all duration-200 ${CIRCLE_STATE}`} style={{width:size, height:size}}>{children}</span>
 }
-/** Same hover/press motion for coloured fallback circles (operator
- *  initials) that can't use the white CircleBadge. */
-const CIRCLE_FX = 'shadow-md transition-all duration-200 group-hover:-translate-y-1 group-hover:scale-105 group-hover:ring-2 group-hover:ring-[#00b517] group-hover:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-active:scale-95'
+/** Same state motion for coloured fallback circles (operator initials)
+ *  that can't use the white CircleBadge. */
+const CIRCLE_FX = `dt-circle shadow-md transition-all duration-200 ${CIRCLE_STATE}`
 function Head({title, back}:{title:string; back:()=>void}){ return <div className="flex items-center gap-3 px-4 py-3 bg-white sticky top-0 z-20 shadow-sm"><button onClick={back} aria-label="Back"><I d={P.back} color="#333"/></button><h1 className="text-lg font-bold text-[#1e3a5f]">{title}</h1></div> }
 function Toast({msg}:{msg:string}){ if(!msg) return null; return <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-black/85 text-white text-sm px-4 py-2.5 rounded-full max-w-[90%] text-center">{msg}</div> }
 function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100 text-orange-600' : s==='Success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${c}`}>{s}</span> }
