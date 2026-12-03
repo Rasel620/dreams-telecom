@@ -3,7 +3,7 @@ import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
 import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createHeldRequest, createRequest, ensureUserProfile, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type UserDoc } from './dbLayer'
-import { validateTargetNumber } from './operatorPrefixes'
+import { normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
 import { isFirebaseReady } from './firebase'
@@ -59,6 +59,23 @@ function Logo({size=64}:{size?:number}){ return <div style={{width:size,height:s
 function Head({title, back}:{title:string; back:()=>void}){ return <div className="flex items-center gap-3 px-4 py-3 bg-white sticky top-0 z-20 shadow-sm"><button onClick={back} aria-label="Back"><I d={P.back} color="#333"/></button><h1 className="text-lg font-bold text-[#1e3a5f]">{title}</h1></div> }
 function Toast({msg}:{msg:string}){ if(!msg) return null; return <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-black/85 text-white text-sm px-4 py-2.5 rounded-full max-w-[90%] text-center">{msg}</div> }
 function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100 text-orange-600' : s==='Success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${c}`}>{s}</span> }
+/** Round "+" button beside a target-number field: opens the phone's contact
+ *  picker (Contact Picker API) and fills the picked number in, normalised
+ *  to the local 01… form. Where the API does not exist (desktop, iOS
+ *  Safari…) it calls `unavailable` so the caller can show the Bangla
+ *  fallback message; a cancelled picker stays silent. */
+function ContactButton({apply, unavailable}:{apply:(n:string)=>void; unavailable:()=>void}){
+  const pick = async ()=>{
+    const nav = navigator as unknown as { contacts?: { select:(props:string[], opts?:{multiple?:boolean})=>Promise<{tel?:string[]}[]> } }
+    if(!nav.contacts || typeof nav.contacts.select!=='function'){ unavailable(); return }
+    try{
+      const res = await nav.contacts.select(['tel'], { multiple:false })
+      const tel = res && res[0] && res[0].tel && res[0].tel[0]
+      if(tel) apply(normalizeMobile(tel))
+    }catch{ /* user closed the picker — stay silent */ }
+  }
+  return <button type="button" onClick={pick} aria-label="Contacts থেকে নম্বর নিন" style={{background:G}} className="shrink-0 w-11 h-11 rounded-full flex items-center justify-center shadow active:scale-95"><I d={P.plus} size={22} color="#fff"/></button>
+}
 
 export default function App(){
   const [session, setSession] = useState<string|null>(()=>load('dt_session', null))
@@ -334,7 +351,7 @@ export default function App(){
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
         <h2 className="font-bold text-lg">Enter mobile number</h2>
         <p className="text-sm text-gray-600">{numGate.offer.title} — <b>{numGate.offer.op}</b> • ৳{numGate.offer.price}<br/>যে নম্বরে প্যাকটি পাঠাতে চান সেটি দিন। নম্বরটি {numGate.offer.op}-এর হতে হবে।</p>
-        <input value={numGateValue} onChange={e=>setNumGateValue(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/>
+        <div className="flex gap-2 items-center"><input value={numGateValue} onChange={e=>setNumGateValue(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={(n)=>{ setNumGateValue(n); setNumGateError('') }} unavailable={()=>setNumGateError('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
         {!!numGateError && <p className="text-red-600 text-sm font-semibold">{numGateError}</p>}
         <button onClick={confirmNumGate} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Continue</button>
         <button onClick={()=>setNumGate(null)} className="w-full text-gray-500 py-1">Cancel</button>
@@ -519,7 +536,7 @@ function Topup({operator, back, bal, done, say, verify}:{operator:string; back:(
   return <div className="pb-20"><Head title="Topup" back={back}/>
     {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
       <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {operator?`• ${operator}`:''}</span><I d={P.plus} size={26}/></div>
-      <div className="flex gap-2 mt-3 items-center"><span className="border border-gray-200 rounded-lg p-2.5 text-xl">📦</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><span style={{color:G}}><I d={P.user} size={28}/></span></div>
+      <div className="flex gap-2 mt-3 items-center"><span className="border border-gray-200 rounded-lg p-2.5 text-xl">📦</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
       <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>setAmt(e.target.value)} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
       {[20,49,100,150].map(v=><button key={v} onClick={()=>setAmt(String(v))} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
     </div>
