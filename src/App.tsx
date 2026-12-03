@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 import { APP_LOGO } from './appLogo'
 
@@ -70,6 +70,17 @@ const P = {
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2',
 }
 function Logo({size=64}:{size?:number}){ return <div style={{width:size,height:size,borderRadius:'50%',background:'#fff',border:'3px solid #7dd3fc',flexShrink:0,overflow:'hidden'}}><img src={APP_LOGO} alt="DreamsTelecom" style={{width:'100%',height:'100%',objectFit:'cover',display:'block'}}/></div> }
+/** Shared circular-badge language (payment methods, operator grids,
+ *  quick links, offer choosers, billpay, helpline, drawer): a white
+ *  circle with a soft shadow and hairline border holding a centred
+ *  logo/icon. The parent tile needs the `group` class — on hover the
+ *  circle lifts with a green ring, on touch press it dips. */
+function CircleBadge({size=56, children}:{size?:number; children:ReactNode}){
+  return <span className="rounded-full bg-white shadow-md border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 transition-all duration-200 group-hover:-translate-y-1 group-hover:scale-105 group-hover:ring-2 group-hover:ring-[#00b517] group-hover:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-active:scale-95" style={{width:size, height:size}}>{children}</span>
+}
+/** Same hover/press motion for coloured fallback circles (operator
+ *  initials) that can't use the white CircleBadge. */
+const CIRCLE_FX = 'shadow-md transition-all duration-200 group-hover:-translate-y-1 group-hover:scale-105 group-hover:ring-2 group-hover:ring-[#00b517] group-hover:shadow-[0_10px_22px_rgba(0,181,23,0.30)] group-active:scale-95'
 function Head({title, back}:{title:string; back:()=>void}){ return <div className="flex items-center gap-3 px-4 py-3 bg-white sticky top-0 z-20 shadow-sm"><button onClick={back} aria-label="Back"><I d={P.back} color="#333"/></button><h1 className="text-lg font-bold text-[#1e3a5f]">{title}</h1></div> }
 function Toast({msg}:{msg:string}){ if(!msg) return null; return <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-black/85 text-white text-sm px-4 py-2.5 rounded-full max-w-[90%] text-center">{msg}</div> }
 function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100 text-orange-600' : s==='Success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${c}`}>{s}</span> }
@@ -593,7 +604,7 @@ function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:
 }
 function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
   const map:Record<string,string>={Recharge:'operator','Regular offer':'offers',Drive:'drive',Billpay:'billpay',History:'history','Add user':'adduser','My user':'myuser'}
-  return <div className="grid grid-cols-3 gap-2.5 px-3">{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className="bg-white border border-gray-200 rounded-xl py-4 flex flex-col items-center gap-2 shadow-sm"><span className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center text-2xl">{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span><span className="text-[15px] text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
+  return <div className="grid grid-cols-3 gap-2.5 px-3">{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className="group cursor-pointer bg-white border border-gray-200 rounded-xl py-4 flex flex-col items-center gap-2 shadow-sm"><CircleBadge size={52}><span className="text-2xl leading-none">{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span></CircleBadge><span className="text-[15px] text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
 }
 function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
@@ -644,12 +655,12 @@ function RechargePage({go, users, banners}:{go:(r:string,t?:string)=>void; users
 }
 function OperatorPage({back, pick, operators}:{back:()=>void; pick:(op:string)=>void; operators:OperatorItem[]}){
   return <div><Head title="Operator" back={back}/><div className="grid grid-cols-4 gap-2.5 p-3">
-    {operators.map(op=>{ const logo = OPERATOR_LOGOS[op.logoKey || op.name]; return <button key={op.slug} onClick={()=>pick(op.name)} className="bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center">
+    {operators.map(op=>{ const logo = OPERATOR_LOGOS[op.logoKey || op.name]; return <button key={op.slug} onClick={()=>pick(op.name)} className="group cursor-pointer bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center">
       {op.name==='Robi+Airtel Family' && OPERATOR_LOGOS['Robi'] && OPERATOR_LOGOS['Airtel']
-        ? <span className="flex items-center justify-center gap-1 h-11 w-full bg-white rounded overflow-hidden"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="h-11 max-w-[48%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="h-11 max-w-[48%] object-contain"/></span>
+        ? <CircleBadge size={64}><span className="flex items-center justify-center gap-0.5 w-full h-full px-1.5"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="max-h-[60%] max-w-[46%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="max-h-[60%] max-w-[46%] object-contain"/></span></CircleBadge>
         : logo
-        ? <img src={logo} alt={op.name} className="h-11 w-full object-contain bg-white rounded"/>
-        : <span className="w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-white text-sm" style={{background: op.name==='GP'?'#00a9e0':op.name==='Robi'?'#ed1c24':op.name==='Airtel'?'#e40000':op.name==='Banglalink'?'#f26522':'#0e9f8a'}}>{op.name.slice(0,2).toUpperCase()}</span>}
+        ? <CircleBadge size={64}><img src={logo} alt={op.name} className="max-w-[72%] max-h-[72%] object-contain"/></CircleBadge>
+        : <span className={`w-16 h-16 rounded-full flex items-center justify-center font-extrabold text-white text-base shrink-0 ${CIRCLE_FX}`} style={{background: op.name==='GP'?'#00a9e0':op.name==='Robi'?'#ed1c24':op.name==='Airtel'?'#e40000':op.name==='Banglalink'?'#f26522':'#0e9f8a'}}>{op.name.slice(0,2).toUpperCase()}</span>}
       <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op.name}</span></button>})}
   </div></div>
 }
@@ -712,11 +723,11 @@ function OfferChooser({title, operators, items, back, pick}:{title:string; opera
   return <div><Head title={title} back={back}/>
     <p className="px-4 pt-3 text-[15px] text-gray-600">Operator বেছে নিন — তারপর শুধু ওই operator-এর {noun} গুলো দেখুন।</p>
     {!tiles.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
-    <div className="grid grid-cols-3 gap-2.5 p-3">{tiles.map(t=>{ const logo=OPERATOR_LOGOS[t.logoKey]; return <button key={t.key} onClick={()=>pick(t.name)} className="bg-white border border-gray-200 rounded-xl py-4 px-1 flex flex-col items-center gap-1.5 shadow-sm min-h-[108px] justify-center">
+    <div className="grid grid-cols-3 gap-2.5 p-3">{tiles.map(t=>{ const logo=OPERATOR_LOGOS[t.logoKey]; return <button key={t.key} onClick={()=>pick(t.name)} className="group cursor-pointer bg-white border border-gray-200 rounded-xl py-4 px-1 flex flex-col items-center gap-1.5 shadow-sm min-h-[108px] justify-center">
       {t.name==='Robi+Airtel Family' && OPERATOR_LOGOS['Robi'] && OPERATOR_LOGOS['Airtel']
-        ? <span className="flex items-center justify-center gap-1 h-10 w-full overflow-hidden"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="h-10 max-w-[48%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="h-10 max-w-[48%] object-contain"/></span>
-        : logo ? <img src={logo} alt={t.name} className="h-10 w-full object-contain"/>
-        : <span className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-white text-sm" style={{background:'#0e9f8a'}}>{t.name.slice(0,2).toUpperCase()}</span>}
+        ? <CircleBadge size={60}><span className="flex items-center justify-center gap-0.5 w-full h-full px-1.5"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="max-h-[58%] max-w-[46%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="max-h-[58%] max-w-[46%] object-contain"/></span></CircleBadge>
+        : logo ? <CircleBadge size={60}><img src={logo} alt={t.name} className="max-w-[72%] max-h-[72%] object-contain"/></CircleBadge>
+        : <span className={`w-[60px] h-[60px] rounded-full flex items-center justify-center font-extrabold text-white text-base shrink-0 ${CIRCLE_FX}`} style={{background:'#0e9f8a'}}>{t.name.slice(0,2).toUpperCase()}</span>}
       <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{t.name}</span>
       <span className="text-[11px] text-gray-400">{t.count} {title==='Drive'?'pack':'offer'}{t.count===1?'':'s'}</span></button>})}
     </div></div>
@@ -788,14 +799,14 @@ function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:
     <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
     <div><label className="text-sm font-semibold text-gray-600">যে নম্বরে confirmation SMS যাবে</label><div className="flex gap-2 mt-1 items-center"><input value={sms} onChange={e=>setSms(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={setSms} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div></div>
     <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} let smsNumber=''; if(sms.trim()){ const v = validateTargetNumber(sms); if(!v.ok){ say('Confirmation SMS নম্বরটি সঠিক নয় — ' + v.error); return } smsNumber = v.number } pay(sel,+amt,acc,{ month, meterType: meter, smsNumber })}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
-  return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=><button key={b.id} onClick={()=>setSel(b.title)} className="w-full bg-white rounded-2xl shadow-sm border p-4 text-left"><div className="font-bold">{b.title}</div><div className="text-sm text-gray-500">{b.op} • Pay from main balance</div></button>)}</div></div>
+  return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=>{ const hay=(b.op+' '+b.title).toLowerCase(); const icon=/electric|palli|desco|dpdc|nesco|bijli/.test(hay)?'⚡':/gas|titas/.test(hay)?'🔥':/water|wasa|pani/.test(hay)?'💧':/internet|broadband|wifi/.test(hay)?'🌐':'🧾'; return <button key={b.id} onClick={()=>setSel(b.title)} className="group cursor-pointer w-full bg-white rounded-2xl shadow-sm border p-4 text-left flex items-center gap-3"><CircleBadge size={48}><span className="text-[22px] leading-none">{icon}</span></CircleBadge><span className="min-w-0"><span className="block font-bold">{b.title}</span><span className="block text-sm text-gray-500">{b.op} • Pay from main balance</span></span></button> })}</div></div>
 }
 function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:PayMethodItem)=>void; methods:PayMethodItem[]}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
     <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
     {methods.length===0
       ? <p className="p-8 text-center text-gray-500 font-semibold leading-relaxed">এখন কোনো payment method চালু নেই।<br/>Helpline-এ যোগাযোগ করুন।</p>
-      : <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; return <button key={m.slug} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5">{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m.name} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m.name}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m.name}</span></button> })}</div>}
+      : <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; const parts=m.name.trim().split(/\s+/); const last=(parts[parts.length-1]||'').toLowerCase(); const hasQual=parts.length>1 && (last==='personal'||last==='agent'||last==='manual'); const mainName=hasQual?parts.slice(0,-1).join(' '):m.name; const sub=hasQual?parts[parts.length-1]:''; return <button key={m.slug} onClick={()=>pick(m)} className="group cursor-pointer flex flex-col items-center"><CircleBadge size={92}>{logo ? <img src={logo} alt={m.name} className="max-w-[74%] max-h-[74%] object-contain"/> : <span className="font-extrabold text-[#7c3aed] text-center leading-tight px-2" style={{fontSize: mainName.length>8?13:16}}>{mainName}</span>}</CircleBadge><span className="font-extrabold text-[17px] text-center leading-tight mt-2.5">{mainName}</span>{sub && <span className="text-[13px] text-gray-500 font-medium leading-tight">{sub}</span>}</button> })}</div>}
     <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
 }
 
@@ -1013,12 +1024,12 @@ function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportC
   const callHref = support.call.trim() ? `tel:${support.call.trim()}` : ''
   // Chat goes to the richest staffed channel available: WhatsApp first,
   // then Telegram, then a plain phone call.
-  const rows: {label:string; icon:string; href:string}[] = [
+  const rows: {label:string; icon:string; href:string; color?:string}[] = [
     { label:'Call Support', icon:'📞', href: callHref },
     { label:'Whatsapp', icon:'💬', href: wa },
     { label:'Telegram', icon:'✈', href: tg },
-    { label:'Facebook', icon:'f', href: webLink(support.facebook) },
-    { label:'Youtube', icon:'▶', href: webLink(support.youtube) },
+    { label:'Facebook', icon:'f', href: webLink(support.facebook), color:'#1877f2' },
+    { label:'Youtube', icon:'▶', href: webLink(support.youtube), color:'#ff0000' },
     { label:'Chat', icon:'🎧', href: wa || tg || callHref },
   ]
   return <div className="bg-[#f1f2f4] min-h-[100dvh] -mb-[76px]"><div className="p-4"><h1 className="text-2xl font-extrabold mb-4" style={{color:G}}>Helpline</h1>
@@ -1028,7 +1039,7 @@ function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportC
           <p className="text-sm text-gray-500 leading-relaxed">সাপোর্টের সাথে যোগাযোগ করতে আগে Login করুন। Login-এর পর এই Helpline থেকেই Call, WhatsApp, Telegram — সব মাধ্যমে আমাদের সাথে কথা বলতে পারবেন।</p>
         </div>
       : <div className="space-y-3">{rows.map(r=> r.href
-          ? <a key={r.label} href={r.href} {...(r.href.startsWith('tel:') ? {} : { target:'_blank', rel:'noreferrer' })} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><span style={{background:G}} className="w-[52px] h-[52px] rounded-full flex items-center justify-center text-white text-xl font-bold shrink-0">{r.icon}</span><span className="text-[19px]">{r.label}</span></a>
+          ? <a key={r.label} href={r.href} {...(r.href.startsWith('tel:') ? {} : { target:'_blank', rel:'noreferrer' })} className="group cursor-pointer w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><CircleBadge size={52}><span className="text-[22px] leading-none font-bold" style={r.color?{color:r.color}:{}}>{r.icon}</span></CircleBadge><span className="text-[19px]">{r.label}</span></a>
           : <div key={r.label} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 text-left opacity-55"><span className="w-[52px] h-[52px] rounded-full bg-gray-300 flex items-center justify-center text-white text-xl font-bold shrink-0">{r.icon}</span><span className="text-[19px] text-gray-500">{r.label}</span><span className="ml-auto text-sm font-semibold text-gray-400 shrink-0">শীঘ্রই আসছে</span></div>)}</div>}
     <button onClick={back} className="mt-6 text-gray-500 underline">Back</button></div></div>
 }
@@ -1139,13 +1150,13 @@ function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:
   const items:[string,string][]=[['Home','home'],['Live recharge','recharge'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
   const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='recharge') go('recharge','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
-  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="w-full flex items-center gap-4 px-5 py-[13px] text-left hover:bg-gray-50"><span style={{color:G}} className="text-lg w-6 text-center">{label==='Home'?'⌂':label==='History'?'🕐':label==='Blood Donate'?'🩸':label==='Logout'?'➜':'•'}</span><span className="text-[16px]">{label}</span></button>
+  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><span style={{color:G}} className="text-[15px] leading-none">{label==='Home'?'⌂':label==='History'?'🕐':label==='Blood Donate'?'🩸':label==='Logout'?'➜':'•'}</span></span><span className="text-[16px]">{label}</span></button>
   return <div className="fixed inset-0 z-40 flex"><div className="absolute inset-0 bg-black/50" onClick={close}/>
     <div className="relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
       <div style={{background:G}} className="p-5 pt-8"><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div></div>
       <div className="py-2">{items.map(([l,r])=><Row key={l} label={l} r={r}/>)}</div>
       <div className="border-t px-5 pt-3 pb-1 text-gray-400 font-semibold">Others</div>
-      <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="w-full flex items-center gap-4 px-5 py-[13px] text-left"><span style={{color:G}} className="w-6 text-center">•</span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
+      <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><span style={{color:G}} className="text-[15px] leading-none">•</span></span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
     </div></div>
 }
 function BottomNav({tab, go, openDrawer, setTab}:{tab:string; go:(r:string,t?:string)=>void; openDrawer:()=>void; setTab:(t:string)=>void}){
