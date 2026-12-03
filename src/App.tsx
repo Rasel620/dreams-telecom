@@ -18,7 +18,6 @@ const availMain = (b: Bal) => b.main - (b.holdMain ?? 0)
 const availDrive = (b: Bal) => b.drive - (b.holdDrive ?? 0)
 /** Shown on every spending confirm screen: the amount is held right away
  *  and returns to the balance if the request is rejected. */
-const HOLD_NOTE = 'টাকাটি এখনই আপনার ব্যালেন্স থেকে আটকে (hold) রাখা হবে। Request reject হলে টাকা আবার আপনার ব্যালেন্সে ফিরে আসবে।'
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
 type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean }
 type Offer = { id: number; op: string; title: string; price: number; validity: string; kind: string }
@@ -500,7 +499,7 @@ function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:
       <div className="p-4 pb-2"><div className="opacity-90"><I d={c.icon} size={30} color="#fff"/></div>
       <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{c.show? c.amt : '***'} <button onClick={c.toggle}><I d={P.eye} size={24} color="#fff"/></button></div></div>
       <button onClick={()=>go('addbalance')} className="bg-white text-black font-semibold px-4 py-2 rounded-full text-[15px]">Add balance</button></div>
-      {c.show && c.hold>0 && <div className="text-[13px] opacity-95 mt-1">অপেক্ষমাণ request: ৳{c.hold}</div>}</div>
+      </div>
       <div className="flex justify-between items-end"><button onClick={()=>go('transfer')} className="bg-[#0e9f8a] px-4 py-2 flex items-center gap-2 font-semibold"><I d={P.send} size={18} color="#fff"/> Transfer</button><span className="pr-4 pb-2 text-sm opacity-90">Balance</span></div>
     </div>)}
   </div>
@@ -582,7 +581,6 @@ function Topup({operator, back, bal, done, say, verify}:{operator:string; back:(
     {step===2 && <div className="m-3 bg-white rounded-2xl shadow p-5 space-y-4">
       <h2 className="font-bold text-lg">Confirm Recharge</h2>
       <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{operator||'Auto-detect'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{availMain(bal)}</p>
-      <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">{HOLD_NOTE}</p>
       {+amt > availMain(bal) && <p className="text-sm font-semibold bg-red-50 border border-red-200 text-red-600 rounded-xl px-3 py-2.5">আপনার available balance ৳{availMain(bal)} — এই amount ({amt?`৳${amt}`:''}) পাঠানো যাবে না।</p>}
       <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
       <button onClick={async ()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){ say(v.error); setStep(1); return } if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, v.number, operator) }} disabled={+amt > availMain(bal)} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50">Send Request</button>
@@ -595,7 +593,6 @@ function OfferList({title, offers, back, bal, buy, useDrive}:{title:string; offe
   return <div><Head title={title} back={back}/>
     <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
-    <p className="px-4 text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl mx-3 px-3 py-2.5 mt-2">{HOLD_NOTE}</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
     <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex justify-between gap-3"><div className="min-w-0"><div className="font-bold">{o.title}</div><div className="text-sm text-gray-500">{o.op} • Validity {o.validity}</div></div><div className="text-right shrink-0"><div className="font-extrabold" style={{color:G}}>৳{o.price}</div><button onClick={()=>buy(o)} style={{background:G}} className="text-white text-sm font-bold px-4 py-1.5 rounded-full mt-1">Request</button></div></div>)}</div></div>
 }
@@ -643,7 +640,6 @@ function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDri
   return <div><Head title={`${title} — ${op}`} back={back}/>
     <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
-    <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl mx-3 px-3 py-2.5 mt-2">{HOLD_NOTE}</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
     <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 flex items-center gap-3">
       <span className="w-11 h-11 shrink-0 rounded-full bg-gray-50 border border-gray-100 flex items-center justify-center overflow-hidden">{logo ? <img src={logo} alt={op} className="max-w-[80%] max-h-[80%] object-contain"/> : <span className="font-extrabold text-sm" style={{color:G}}>{op.slice(0,2).toUpperCase()}</span>}</span>
@@ -659,7 +655,6 @@ function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:
   const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
   if(sel) return <div><Head title={sel} back={()=>setSel('')}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
     <p className="text-sm text-gray-500">Main balance: ৳{availMain(bal)}</p>
-    <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">{HOLD_NOTE}</p>
     <input value={acc} onChange={e=>setAcc(e.target.value)} placeholder="Account / meter number" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
     <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
     <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} pay(sel,+amt,acc)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
@@ -895,7 +890,6 @@ function SuccessPage({go}:{go:(r:string,t?:string)=>void}){ return <div classNam
 function TransferPage({back, bal, done}:{back:()=>void; bal:Bal; done:(amt:number,from:string)=>void}){
   const [amt,setAmt]=useState(''); const [from,setFrom]=useState('main')
   return <div><Head title="Transfer" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><p className="text-sm text-gray-500">Main: ৳{availMain(bal)} • Drive: ৳{availDrive(bal)}</p>
-  <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">{HOLD_NOTE}</p>
   <div className="grid grid-cols-2 gap-2">{[['main','Main → Drive'],['drive','Drive → Main']].map(([v,l])=><button key={v} onClick={()=>setFrom(v)} className={`rounded-xl py-3 font-semibold border ${from===v?'text-white border-transparent':'border-gray-300'}`} style={from===v?{background:G}:{}}>{l}</button>)}</div>
   <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
   <button onClick={()=>{ if(amt&&+amt>0) done(+amt,from)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Transfer</button></div></div>
