@@ -318,10 +318,13 @@ export async function createRequest(req: Req): Promise<void> {
 // change later, outside this app. Spendable balance is therefore
 // main − holdMain (resp. drive − holdDrive). Add Balance is money-in and
 // never goes through this path (it uses createRequest, no hold).
-// Hold source: Drive packs hold from drive; every other spending type
-// holds from main.
+// Hold source: Drive packs hold from drive. A Transfer holds from its
+// SOURCE balance, recorded in req.kind: Main → Drive holds main,
+// Drive → Main holds drive. Every other spending type holds from main.
 export function holdSourceFor(req: Pick<Req, 'type' | 'kind'>): 'main' | 'drive' {
-  return req.type === 'Drive' ? 'drive' : 'main'
+  if (req.type === 'Drive') return 'drive'
+  if (req.type === 'Transfer') return req.kind === 'drive' ? 'drive' : 'main'
+  return 'main'
 }
 
 export async function createHeldRequest(req: Req): Promise<void> {

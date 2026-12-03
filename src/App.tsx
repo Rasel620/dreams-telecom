@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createHeldRequest, createRequest, ensureUserProfile, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type UserDoc } from './dbLayer'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createHeldRequest, createRequest, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type UserDoc } from './dbLayer'
 import { normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -235,9 +235,10 @@ export default function App(){
       }
       // Spending request: the amount is held from the source balance and
       // the request is created in the same transaction (see dbLayer).
-      // Drive holds from drive; Recharge / Regular Offer / Billpay /
-      // Transfer hold from main.
-      const holdSource: 'main' | 'drive' = r.type==='Drive' ? 'drive' : 'main'
+      // Drive holds from drive; a Transfer holds from its SOURCE balance
+      // (Main → Drive from main, Drive → Main from drive — r.kind records
+      // the source); Recharge / Regular Offer / Billpay hold from main.
+      const holdSource = holdSourceFor(r)
       const heldReq: Req = { ...req, held: true, holdSource }
       await createHeldRequest(heldReq)
       if(!isFirebaseReady){
@@ -389,7 +390,7 @@ export default function App(){
       // hold in submitRequest re-checks this before creating anything.
       if(kind==='main'){ if(amt>availMain(bal)){ say(INSUFFICIENT_BALANCE_MSG); return } } else { if(amt>availDrive(bal)){ say(INSUFFICIENT_BALANCE_MSG); return } }
       // Transfer is a spending request: PIN gate first, then the amount is
-      // held from main and the request is created (same in demo mode —
+      // held from the SOURCE balance (kind) and the request is created (same in demo mode —
       // requirePin runs the action straight away there, and the hold is
       // mirrored against local state).
       requirePin(`Transfer ৳${amt} ${kind==='main' ? 'Main → Drive' : 'Drive → Main'}`, ()=>{ submitRequest({ type:'Transfer', title: kind==='main' ? 'Transfer Main \u2192 Drive' : 'Transfer Drive \u2192 Main', detail:`\u09F3${amt}`, amount:amt, kind }) })
