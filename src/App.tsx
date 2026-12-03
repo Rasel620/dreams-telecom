@@ -457,7 +457,7 @@ export default function App(){
       if(extra.smsNumber) parts.push(`SMS: ${extra.smsNumber}`)
       submitRequest({ type:'Billpay', title:t, detail:parts.join(' • '), amount:amt, kind:'main', account:acc, billMonth: extra.month || undefined, meterType: extra.meterType || undefined, smsNumber: extra.smsNumber || undefined })
     })} say={say}/>}
-    {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
+    {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active===true)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
     {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>{
       // Duplicate-TrxID guard: the same Transaction ID may not be reused
       // while an earlier Add Balance request with it is Pending or was
@@ -793,7 +793,9 @@ function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:
 function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:PayMethodItem)=>void; methods:PayMethodItem[]}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
     <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
-    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; const noNumber = !(m.number??'').trim(); return <button key={m.slug} onClick={()=>{ if(!noNumber) pick(m) }} disabled={noNumber} className={`flex flex-col items-center gap-1.5 ${noNumber?'opacity-45 grayscale cursor-not-allowed':''}`}>{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m.name} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m.name}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m.name}</span>{noNumber && <span className="text-[12px] font-bold text-gray-400 -mt-1">শীঘ্রই আসছে</span>}</button> })}</div>
+    {methods.length===0
+      ? <p className="p-8 text-center text-gray-500 font-semibold leading-relaxed">এখন কোনো payment method চালু নেই।<br/>Helpline-এ যোগাযোগ করুন।</p>
+      : <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; return <button key={m.slug} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5">{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m.name} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m.name}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m.name}</span></button> })}</div>}
     <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
 }
 
