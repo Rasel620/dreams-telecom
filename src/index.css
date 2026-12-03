@@ -5,3 +5,5 @@ html,body{margin:0;background:#e8e8e8;font-family:system-ui,-apple-system,"Segoe
 .no-scrollbar::-webkit-scrollbar{display:none}
 .no-scrollbar{scrollbar-width:none}
 input{outline:none}
+@keyframes dt-marquee{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
+.dt-marquee{display:inline-block;min-width:100%;animation:dt-marquee 16s linear infinite}

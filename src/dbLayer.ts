@@ -24,6 +24,9 @@
 //     config/support       Helpline contacts { call, whatsapp, telegram,
 //                          facebook, youtube } — written by Dreams Desk
 //                          (Settings tab), read by the Helpline page.
+//     complaints/{id}      User complaints from the drawer Complain page:
+//                          { userPhone, name, text, at, status }. Users
+//                          create only their own; the admin reads/resolves.
 //
 //   localStorage fallback keys (unchanged from the current app):
 //     dt_users, dt_balances (Record<phone,{main,drive}>), dt_balance (legacy),
@@ -38,7 +41,7 @@
 // and writes via createRequest / setBalance / registerUser. In fallback mode
 // Local fallback mirrors Firestore behaviour using localStorage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, type User } from 'firebase/auth'
 import { auth, db, isFirebaseReady } from './firebase'
 import { OPERATOR_LOGOS } from './operatorLogos'
@@ -59,7 +62,6 @@ export const INSUFFICIENT_BALANCE_MSG = 'আপনার ব্যালেন�
 export function syntheticEmail(phone: string): string { return phone + '@users.dreamstelecom.app' }
 
 const DEMO_PHONE = '01646464646'
-export const DEFAULT_NOTICE: NoticeT = { id: 1, title: 'আলহামদুলিল্লাহ ড্রাইভ চালু', text: 'নতুনরা ভিডিও দেখুন- https://youtu.be/GPxJsqtjtAw', date: '02-12-2026 10:03 AM' }
 
 // ── localStorage helpers (same load/save the app has always used) ────────────
 function load<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch { return d } }
@@ -366,13 +368,14 @@ export async function createHeldRequest(req: Req): Promise<void> {
 }
 
 // ── Notices ──────────────────────────────────────────────────────────────────
+// No hardcoded fallback notice: an empty collection honestly means "no
+// notices" and the UI shows its empty state.
 export async function getNotices(): Promise<NoticeT[]> {
   if (isFirebaseReady && db) {
     const snap = await getDocs(collection(db, 'notices'))
-    const list = snap.docs.map(d => d.data() as NoticeT).sort((a, b) => b.id - a.id)
-    return list.length ? list : [DEFAULT_NOTICE]
+    return snap.docs.map(d => d.data() as NoticeT).sort((a, b) => b.id - a.id)
   }
-  return load<NoticeT[]>('dt_notices', [DEFAULT_NOTICE])
+  return load<NoticeT[]>('dt_notices', [])
 }
 
 // ── Realtime subscriptions ───────────────────────────────────────────────────
@@ -403,15 +406,29 @@ export function subscribeRequestsFor(phone: string, cb: (reqs: Req[]) => void, o
 export function subscribeNotices(cb: (notices: NoticeT[]) => void, onErr: (e: Error) => void): () => void {
   if (isFirebaseReady && db) {
     return onSnapshot(collection(db, 'notices'),
-      snap => {
-        const list = snap.docs.map(d => d.data() as NoticeT).sort((a, b) => b.id - a.id)
-        cb(list.length ? list : [DEFAULT_NOTICE])
-      },
+      snap => cb(snap.docs.map(d => d.data() as NoticeT).sort((a, b) => b.id - a.id)),
       err => onErr(err))
   }
-  const list = load<NoticeT[]>('dt_notices', [DEFAULT_NOTICE])
-  cb(list.length ? list : [DEFAULT_NOTICE])
+  cb(load<NoticeT[]>('dt_notices', []))
   return () => {}
+}
+
+// ── Complaints ───────────────────────────────────────────────────────────────
+// The drawer "Complain" page writes here: complaints/{id} with
+// { userPhone, name, text, at, status: "Open" }. Users can only CREATE a
+// complaint for themselves (enforced by the Firestore rules); reading and
+// resolving them is admin-only (Dreams Desk → Requests → Complaints).
+export type Complaint = { id: number; userPhone: string; name: string; text: string; at: number; status: 'Open' | 'Done' }
+
+export async function createComplaint(c: { userPhone: string; name: string; text: string }): Promise<void> {
+  const docData: Complaint = { id: Date.now(), userPhone: c.userPhone, name: c.name, text: c.text, at: Date.now(), status: 'Open' }
+  if (isFirebaseReady && db) {
+    // `at` is a server timestamp in Firestore; the numeric id (Date.now())
+    // doubles as the creation order the admin inbox sorts by.
+    await setDoc(doc(db, 'complaints', String(docData.id)), { userPhone: docData.userPhone, name: docData.name, text: docData.text, at: serverTimestamp(), status: docData.status })
+    return
+  }
+  save('dt_complaints', [docData, ...load<Complaint[]>('dt_complaints', [])])
 }
 
 // ── Support contacts (Helpline) ─────────────────────────────────────────────
@@ -493,9 +510,8 @@ export const BUILTIN_BILLERS: BillerItem[] = [
 const PAYMETHOD_NAMES = ['Rocket Personal', 'Nagad Personal', 'Upay Personal', 'bKash Personal', 'bKash Agent', 'Nagad Agent', 'Rocket Agent', 'Bangla QR', 'Cellfin', 'bKash Manual', 'Islami Bank', 'DBBL']
 export const BUILTIN_PAYMETHODS: PayMethodItem[] = PAYMETHOD_NAMES.map((name, i) => ({ slug: slugify(name), name, number: '', active: true, order: i }))
 export const BUILTIN_BANNERS: BannerItem[] = [
-  { id: 1, text: 'LOADING...', bg: '#0a1f0a', active: true, order: 0 },
-  { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', active: true, order: 1 },
-  { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', active: true, order: 2 },
+  { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', active: true, order: 0 },
+  { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', active: true, order: 1 },
 ]
 
 const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0)

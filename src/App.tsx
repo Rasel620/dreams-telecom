@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, createHeldRequest, createRequest, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type UserDoc } from './dbLayer'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, createComplaint, createHeldRequest, createRequest, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type UserDoc } from './dbLayer'
 import { normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
 import { isFirebaseReady } from './firebase'
 
-const DB_ERROR_MSG = "Database isn't reachable — check your internet connection, or the database may not be set up yet. Your actions won't be saved right now."
+const DB_ERROR_MSG = 'Database-এর সাথে সংযোগে সমস্যা হচ্ছে — internet check করে আবার চেষ্টা করুন।'
 function DbBanner(){ return <div className="sticky top-0 z-[60] bg-red-600 text-white text-[13px] font-semibold px-4 py-2.5 text-center leading-snug">{DB_ERROR_MSG}</div> }
 
 const G = '#00b517'
@@ -20,7 +20,7 @@ const availDrive = (b: Bal) => b.drive - (b.holdDrive ?? 0)
  *  and returns to the balance if the request is rejected. */
 const HOLD_NOTE = 'টাকাটি এখনই আপনার ব্যালেন্স থেকে আটকে (hold) রাখা হবে। Request reject হলে টাকা আবার আপনার ব্যালেন্সে ফিরে আসবে।'
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus }
+type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean }
 type Offer = { id: number; op: string; title: string; price: number; validity: string; kind: string }
 type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
@@ -28,7 +28,6 @@ type UserT = { name: string; mobile: string }
 type Stage = 'boot' | 'login' | 'devicePin' | 'changePin' | 'app'
 
 const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, validity: o.validity, kind })
-const DEFAULT_NOTICE: NoticeT = { id: 1, title: 'আলহামদুলিল্লাহ ড্রাইভ চালু', text: 'নতুনরা ভিডিও দেখুন- https://youtu.be/GPxJsqtjtAw', date: '02-12-2026 10:03 AM' }
 
 function load<T>(k:string, d:T):T { try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d }catch{ return d } }
 function save(k:string, v:unknown){ localStorage.setItem(k, JSON.stringify(v)) }
@@ -42,6 +41,9 @@ const P = {
   search:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
   bell:'M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9 M13.7 21a2 2 0 0 1-3.4 0',
   eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeOff:'M17.94 17.94A10.6 10.6 0 0 1 12 19c-6.5 0-10-7-10-7a17.6 17.6 0 0 1 4.06-4.94M9.9 4.24A9.5 9.5 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-2.16 3.19M14.12 14.12A3 3 0 1 1 9.88 9.88 M2 2l20 20',
+  wallet:'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-2.4a2 2 0 0 0-1.4.6l-1.85 1.23A2 2 0 0 1 14.24 16H19a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V5 M21 12h-4a2 2 0 1 0 0 4h4',
+  pkg:'M11 21.7a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z M12 22V12 M3.3 7 12 12l8.7-5',
   home:'M3 10.5 12 3l9 7.5 M5 9.5V21h14V9.5',
   cart:'M3 3h2l2.4 12.4A2 2 0 0 0 9.4 17h8.9a2 2 0 0 0 2-1.6L22 7H6 M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M20 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
   book:'M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13z M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5',
@@ -96,7 +98,7 @@ export default function App(){
   const [balances, setBalances] = useState<Record<string,Bal>>({})
   const [hist, setHist] = useState<Hist[]>(()=>load('dt_history', []))
   const [requests, setRequests] = useState<Req[]>([])
-  const [notices, setNotices] = useState<NoticeT[]>([DEFAULT_NOTICE])
+  const [notices, setNotices] = useState<NoticeT[]>([])
   const [shop, setShop] = useState(()=>load('dt_shop',''))
   const [tally, setTally] = useState<{id:number;name:string;amount:number;note:string}[]>(()=>load('dt_tally',[]))
   const [contacts, setContacts] = useState<UserT[]>(()=>load('dt_contacts', []))
@@ -118,7 +120,6 @@ export default function App(){
   const [driveOp, setDriveOp] = useState<string|null>(null)
   const [regOp, setRegOp] = useState<string|null>(null)
   const [query, setQuery] = useState('')
-  const [slide, setSlide] = useState(0)
   const say = (m:string)=>{ setToast(m); setTimeout(()=>setToast(''),2600) }
   const phone = session || DEMO_PHONE
   const bal: Bal = balances[phone] ?? { main: 0, drive: 0, holdMain: 0, holdDrive: 0 }
@@ -142,7 +143,7 @@ export default function App(){
         setBalances(prev=>({ ...prev, [ph]: { main: profile.main, drive: profile.drive, holdMain: profile.holdMain ?? 0, holdDrive: profile.holdDrive ?? 0 } }))
         if(profile.disabled){
           await signOutUser(); localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null)
-          setAuthError('This account has been disabled. Please contact the helpline.')
+          setAuthError('আপনার account টি বন্ধ করা হয়েছে। সাহায্যের জন্য Helpline-এ যোগাযোগ করুন।')
           setStage('login'); setAuthView('login'); return
         }
         const deviceId = getDeviceId()
@@ -314,12 +315,16 @@ export default function App(){
   }
   const myHist: Hist[] = useMemo(()=>{
     const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status }))
-    return [...fromReq, ...hist].sort((a,b)=>b.id-a.id)
+    // Entries from the old localStorage history are NOT server requests:
+    // they are marked `local` so the UI labels them আগের হিসাব instead of
+    // dressing them up with a (fake) live status chip.
+    const fromLocal = hist.map(h=>({ ...h, local: true }))
+    return [...fromReq, ...fromLocal].sort((a,b)=>b.id-a.id)
   },[requests, hist, phone])
 
   // ---------- AUTH ----------
   if(stage==='boot'){
-    return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl flex items-center justify-center"><p className="text-gray-500 font-semibold">Loading…</p></div>
+    return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl flex flex-col items-center justify-center gap-3"><Logo size={96}/><div className="text-[24px] font-extrabold" style={{color:G}}>DreamsTelecom</div><p className="text-gray-400 text-sm">Loading…</p></div>
   }
   if(stage==='devicePin'){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
@@ -362,8 +367,8 @@ export default function App(){
         <button onClick={()=>setNumGate(null)} className="w-full text-gray-500 py-1">Cancel</button>
       </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
-    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
-    {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
+    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices}/>}
+    {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
     {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
     {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
     {route==='offers' && (regOp===null
@@ -384,7 +389,7 @@ export default function App(){
     {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ addContact(u); say('User added'); go('recharge','recharge') }}/>}
     {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts}/>}
     {route==='success' && <SuccessPage go={go}/>}
-    {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone} verifyPinFn={async (pin:string)=>{ if(!isFirebaseReady) return true; return verifyPin(phone, pin) }} setPinFn={async (pin:string)=>{ await dbSetPin(phone, pin); setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev) }} />}
+    {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone} verifyPinFn={async (pin:string)=>{ if(!isFirebaseReady) return true; return verifyPin(phone, pin) }} setPinFn={async (pin:string)=>{ await dbSetPin(phone, pin); setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev) }} onComplain={async (text:string)=>{ try{ await createComplaint({ userPhone: phone, name: userDoc?.name || '', text }); return true }catch(e){ console.error(e); return false } }} />}
     {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{
       if(dbError){ say(DB_ERROR_MSG); return }
       const kind = (from==='drive' ? 'drive' : 'main') as 'main'|'drive'
@@ -414,7 +419,7 @@ function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(
       <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="Password" type="password" className="flex-1 text-[16px] min-w-0"/></label>
       {!!(err||externalErr) && <p className="text-red-600 text-sm font-semibold -mt-2">{err||externalErr}</p>}
       <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">Forgot password/pin ?</button></div>
-      <button onClick={submit} disabled={busy} className="w-full border border-gray-300 rounded-xl py-3.5 text-[17px] font-semibold shadow-sm disabled:opacity-60" style={{color:G}}>{busy?'Checking…':'Login'}</button>
+      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 text-[17px] font-bold shadow disabled:opacity-60">{busy?'Checking…':'Login'}</button>
       <p className="text-center text-[16px]">New User ? <button onClick={goSignup} style={{color:G}} className="font-bold">Sign Up</button></p>
       <div className="flex items-center gap-3 pt-2"><div className="flex-1 h-px bg-gray-300"/><span className="text-gray-500 font-semibold">Helpline</span><div className="flex-1 h-px bg-gray-300"/></div>
       <div className="grid grid-cols-4 gap-2 pb-8">
@@ -426,7 +431,7 @@ function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(
   </div>
 }
 function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string,pin:string)=>Promise<string|null>}){
-  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
+  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false); const [showPw,setShowPw]=useState(false)
   const submit = async ()=>{
     if(busy) return
     const mobile=m.trim()
@@ -439,9 +444,9 @@ function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:strin
   return <div><Head title="Sign Up" back={back}/><div className="px-6 pt-6 space-y-4">
     <label className="block"><span className="text-sm font-semibold text-gray-600">Full name</span><input value={n} onChange={e=>setN(e.target.value)} type="text" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">Mobile number</span><input value={m} onChange={e=>setM(e.target.value)} type="tel" inputMode="tel" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Password</span><input value={p} onChange={e=>setP(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Password</span><span className="relative block mt-1"><input value={p} onChange={e=>setP(e.target.value)} type={showPw?'text':'password'} className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12"/><button type="button" onClick={()=>setShowPw(s=>!s)} aria-label={showPw?'Hide password':'Show password'} className="absolute right-3 top-1/2 -translate-y-1/2"><I d={showPw?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></span></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">Confirm password</span><input value={cp} onChange={e=>setCp(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4-digit)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4-digit)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">এই PIN দিয়ে প্রতিটি টাকার request confirm করবেন</span></label>
     {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
     <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Creating…':'Create Account'}</button>
     <p className="text-center text-sm text-gray-500">Your password is protected by Firebase secure sign-in.</p></div></div>
@@ -452,6 +457,7 @@ function DevicePinScreen({phone, onSubmit, onCancel}:{phone:string; onSubmit:(pi
   return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">New device check</h1></div>
     <div className="px-6 pt-6 space-y-4">
       <p className="text-gray-600 text-sm">This device is not recognised for <b>{phone}</b>. Enter your transaction PIN to continue.</p>
+      <p className="text-gray-600 text-sm">নতুন ফোন/ব্রাউজার থেকে login করেছেন বলেই এই অতিরিক্ত যাচাই — আপনার account-এর সুরক্ষার জন্য।</p>
       <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
       {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
       <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Checking…':'Continue'}</button>
@@ -480,7 +486,7 @@ function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; open
   return <div className="flex items-center gap-2 px-3 py-2.5 bg-white sticky top-0 z-20 shadow-sm">
     <div className="flex items-center gap-2 min-w-0 flex-1">
       <span className="shrink-0"><Logo size={44}/></span>
-      <button onClick={openDrawer} className="min-w-0 text-left"><span className="block text-[#2f80ed] font-semibold truncate">{phone}</span><span className="block font-extrabold" style={{color:G}}>GOLD</span></button>
+      <button onClick={openDrawer} className="min-w-0 text-left"><span className="block text-[#2f80ed] font-semibold truncate">{phone}</span><span className="block text-xs text-gray-400">DreamsTelecom</span></button>
     </div>
     <button onClick={()=>go('search')} aria-label="Search"><I d={P.search} size={26}/></button>
     <button onClick={()=>go('helpline')} aria-label="Helpline"><I d={P.headset} size={26}/></button>
@@ -488,10 +494,10 @@ function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; open
   </div>
 }
 function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:{bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; go:(r:string)=>void}){
-  const cards=[{label:'Main balance', amt:availMain(bal), hold:bal.holdMain ?? 0, bg:'#1e88e5', icon:'▭', show:showMain, toggle:()=>setShowMain(!showMain)}, {label:'Drive balance', amt:availDrive(bal), hold:bal.holdDrive ?? 0, bg:'#f5a623', icon:'◆', show:showDrive, toggle:()=>setShowDrive(!showDrive)}]
+  const cards=[{label:'Main balance', amt:availMain(bal), hold:bal.holdMain ?? 0, bg:'#1e88e5', icon:P.wallet, show:showMain, toggle:()=>setShowMain(!showMain)}, {label:'Drive balance', amt:availDrive(bal), hold:bal.holdDrive ?? 0, bg:'#f5a623', icon:P.pkg, show:showDrive, toggle:()=>setShowDrive(!showDrive)}]
   return <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x px-3 py-3">
     {cards.map(c=><div key={c.label} className="snap-center shrink-0 w-[86%] rounded-2xl text-white shadow-md overflow-hidden" style={{background:c.bg}}>
-      <div className="p-4 pb-2"><div className="text-2xl opacity-90">{c.icon}</div>
+      <div className="p-4 pb-2"><div className="opacity-90"><I d={c.icon} size={30} color="#fff"/></div>
       <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{c.show? c.amt : '***'} <button onClick={c.toggle}><I d={P.eye} size={24} color="#fff"/></button></div></div>
       <button onClick={()=>go('addbalance')} className="bg-white text-black font-semibold px-4 py-2 rounded-full text-[15px]">Add balance</button></div>
       {c.show && c.hold>0 && <div className="text-[13px] opacity-95 mt-1">অপেক্ষমাণ request: ৳{c.hold}</div>}</div>
@@ -506,10 +512,35 @@ function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
 function HistList({hist, limit}:{hist:Hist[]; limit?:number}){
   const list = limit? hist.slice(0,limit): hist
   if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">No item</p>
-  return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1"><StatusChip s={h.status??'Success'}/></div></div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
+  return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1">{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div></div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
 }
-function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void}){
+/** Banner carousel shared by Home and the Recharge page: auto-advances
+ *  every ~4 seconds, dots are tappable, and with no banners it renders
+ *  nothing at all (no placeholder box). */
+function BannerCarousel({items}:{items:BannerItem[]}){
+  const [idx,setIdx]=useState(0)
+  useEffect(()=>{ setIdx(0) },[items.length])
+  useEffect(()=>{
+    if(items.length<2) return
+    const t=setInterval(()=>setIdx(i=>(i+1)%items.length), 4000)
+    return ()=>clearInterval(t)
+  },[items.length])
+  if(!items.length) return null
+  const cur=items[Math.min(idx, items.length-1)]
+  return <div className="px-3 mt-2"><div className="rounded-2xl h-[150px] flex items-center justify-center text-center px-6 transition-all" style={{background:cur.bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{cur.text}</span></div>
+  <div className="flex justify-center gap-2 mt-2">{items.map((b,i)=><button key={b.id} onClick={()=>setIdx(i)} aria-label={`Banner ${i+1}`} className="w-2.5 h-2.5 rounded-full" style={{background: i===Math.min(idx,items.length-1)?G:'#ccc'}}/>)}</div></div>
+}
+/** One-line scrolling notice under the Home top bar: the latest notice,
+ *  marquee-style. Renders nothing when there are no notices. */
+function NoticeTicker({notices}:{notices:NoticeT[]}){
+  const latest = notices[0]
+  if(!latest) return null
+  return <div className="mx-3 mt-2 bg-amber-50 border border-amber-200 rounded-full overflow-hidden py-1.5"><div className="dt-marquee whitespace-nowrap inline-block"><span className="text-[13px] font-semibold text-amber-800">📢 {latest.title}{latest.text?` — ${latest.text}`:''}</span></div></div>
+}
+function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer, banners, notices}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void; banners:BannerItem[]; notices:NoticeT[]}){
   return <div><TopBar phone={phone} go={go} openDrawer={openDrawer}/>
+    <NoticeTicker notices={notices}/>
+    <BannerCarousel items={banners}/>
     <BalanceCards bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} go={go}/>
     <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
     <QuickTiles items={['Recharge','Regular offer','Drive','Billpay']} go={go}/>
@@ -517,13 +548,10 @@ function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist,
     <HistList hist={hist} limit={5}/>
   </div>
 }
-function RechargePage({go, slide, setSlide, users, banners: bannerItems}:{go:(r:string,t?:string)=>void; slide:number; setSlide:(n:number)=>void; users:UserT[]; banners:BannerItem[]}){
-  const banners=(bannerItems.length? bannerItems : BUILTIN_BANNERS).map(b=>({t:b.text,bg:b.bg}))
-  const cur=banners[slide % banners.length]
+function RechargePage({go, users, banners}:{go:(r:string,t?:string)=>void; users:UserT[]; banners:BannerItem[]}){
   return <div>
     <div className="px-4 pt-3"><h1 className="font-bold text-lg">Recharge and Service</h1></div>
-    <div className="px-3 mt-2"><div className="rounded-2xl h-[150px] flex items-center justify-center text-center px-6 transition-all" style={{background:cur.bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{cur.t}</span></div>
-    <div className="flex justify-center gap-2 mt-2">{banners.map((_,i)=><button key={i} onClick={()=>setSlide(i)} className="w-2.5 h-2.5 rounded-full" style={{background: i===slide?G:'#ccc'}}/>)}</div></div>
+    <BannerCarousel items={banners}/>
     <h2 className="px-4 text-gray-500 font-semibold mt-4 mb-2">Quick Link <span className="text-xs font-normal">({users.length} saved user{users.length!==1?'s':''})</span></h2>
     <div className="space-y-2.5 pb-4"><QuickTiles items={['Add user','My user']} go={go}/><QuickTiles items={['Recharge','Regular offer','Drive','Billpay','History']} go={go}/></div>
   </div>
@@ -555,8 +583,9 @@ function Topup({operator, back, bal, done, say, verify}:{operator:string; back:(
       <h2 className="font-bold text-lg">Confirm Recharge</h2>
       <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{operator||'Auto-detect'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{availMain(bal)}</p>
       <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">{HOLD_NOTE}</p>
-      <input value={pin} onChange={e=>setPin(e.target.value)} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-      <button onClick={async ()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){ say(v.error); setStep(1); return } if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, v.number, operator) }} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button>
+      {+amt > availMain(bal) && <p className="text-sm font-semibold bg-red-50 border border-red-200 text-red-600 rounded-xl px-3 py-2.5">আপনার available balance ৳{availMain(bal)} — এই amount ({amt?`৳${amt}`:''}) পাঠানো যাবে না।</p>}
+      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+      <button onClick={async ()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){ say(v.error); setStep(1); return } if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, v.number, operator) }} disabled={+amt > availMain(bal)} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50">Send Request</button>
       <button onClick={()=>setStep(1)} className="w-full text-gray-500">Back</button>
     </div>}
   </div>
@@ -639,7 +668,7 @@ function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:
 function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:PayMethodItem)=>void; methods:PayMethodItem[]}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
     <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
-    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; return <button key={m.slug} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5">{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m.name} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m.name}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m.name}</span></button> })}</div>
+    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; const noNumber = !(m.number??'').trim(); return <button key={m.slug} onClick={()=>{ if(!noNumber) pick(m) }} disabled={noNumber} className={`flex flex-col items-center gap-1.5 ${noNumber?'opacity-45 grayscale cursor-not-allowed':''}`}>{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m.name} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m.name}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m.name}</span>{noNumber && <span className="text-[12px] font-bold text-gray-400 -mt-1">শীঘ্রই আসছে</span>}</button> })}</div>
     <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
 }
 
@@ -776,13 +805,26 @@ function ShopPage({shop, setShop, tally, setTally, say, userName, userPhone}:{sh
       <div className="bg-white rounded-2xl divide-y">{tally.map((t:any)=><div key={t.id} className="px-4 py-3 flex justify-between"><div><div className="font-semibold">{t.name}</div><div className="text-xs text-gray-400">{t.note}</div></div><div className={`font-bold ${t.amount>0?'text-red-500':'text-green-600'}`}>{t.amount>0?'+':''}৳{t.amount}</div></div>)}</div></div>}
   </div>
 }
-function HistoryPage({hist, back}:{hist:Hist[]; back:()=>void}){ return <div><Head title="History" back={back}/><HistList hist={hist}/></div> }
+function HistoryPage({hist, back}:{hist:Hist[]; back:()=>void}){
+  const [typeF,setTypeF]=useState('All'); const [statusF,setStatusF]=useState('All')
+  const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
+  const statusChips=['All','Pending','Success','Rejected']
+  const matchType = (typeChips.find(([l])=>l===typeF) ?? typeChips[0])[1]
+  // Old localStorage entries carry no real status, so a specific status
+  // filter shows live requests only; they reappear under "All".
+  const shown = hist.filter(h=> matchType(h) && (statusF==='All' ? true : (!h.local && h.status===statusF)))
+  const chipCls = (on:boolean)=>`px-3 py-1.5 rounded-full text-[13px] font-bold border whitespace-nowrap ${on?'bg-gray-900 text-white border-gray-900':'bg-white border-gray-300 text-gray-600'}`
+  return <div><Head title="History" back={back}/>
+    <div className="flex gap-1.5 px-3 pt-3 overflow-x-auto no-scrollbar">{typeChips.map(([l])=><button key={l} onClick={()=>setTypeF(l)} className={chipCls(typeF===l)}>{l}</button>)}</div>
+    <div className="flex gap-1.5 px-3 pt-2 pb-3 overflow-x-auto no-scrollbar">{statusChips.map(s=><button key={s} onClick={()=>setStatusF(s)} className={chipCls(statusF===s)}>{s}</button>)}</div>
+    <HistList hist={shown}/>
+  </div>
+}
 function NoticePage({notices, back}:{notices:NoticeT[]; back:()=>void}){
   return <div className="bg-[#cfd4da] min-h-[100dvh] -mb-[76px] pb-6"><div className="bg-white text-center py-3 font-semibold text-xl" style={{color:G}}>Notice</div>
     {notices.map(n=><div key={n.id} className="m-2 bg-white rounded-2xl p-4 shadow"><div className="flex gap-3"><span style={{background:G}} className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"><I d={P.bell} color="#fff" size={22}/></span><div className="min-w-0"><div className="font-bold text-[17px]">{n.title}</div><div className="text-gray-500 text-sm">{n.date}</div></div></div>
-    <div className="mt-3 rounded-xl overflow-hidden bg-gradient-to-br from-green-300 via-lime-200 to-green-500 p-5 text-center"><div className="text-3xl font-extrabold text-green-900">ড্রাইভ অফার</div><div className="font-bold text-red-600 text-xl">চালু হয়েছে</div><div className="text-sm mt-1">রিচার্জ 24 ঘণ্টা • 28 ঘণ্টা চালু</div><div className="text-xs mt-2 bg-white/70 rounded-full py-1">নিরাপদ • দ্রুত • বিশ্বস্ত • সাপোর্ট</div></div>
     {n.text && <p className="mt-3 break-words">{n.text}</p>}</div>)}
-    {!notices.length && <p className="text-center text-gray-500 py-14">No items to display</p>}
+    {!notices.length && <p className="text-center text-gray-500 py-14">কোনো notice নেই</p>}
     <button onClick={back} className="block mx-auto mt-3 bg-white rounded-full px-8 py-2.5 font-semibold shadow">Back</button></div>
 }
 /** wa.me wants the number in international format with no '+': a BD local
@@ -849,7 +891,7 @@ function AddUser({back, add}:{back:()=>void; add:(u:UserT)=>void}){
   return <div><Head title="Add user" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><input value={n} onChange={e=>setN(e.target.value)} placeholder="User name" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={()=>{ if(n&&m) add({name:n,mobile:m})}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Save User</button></div></div>
 }
 function MyUser({back, users}:{back:()=>void; users:UserT[]}){ return <div><Head title="My user" back={back}/>{!users.length && <p className="text-center text-gray-400 py-14">No items to display</p>}<div className="p-3 space-y-2">{users.map((u,i)=><div key={i} className="bg-white rounded-xl p-4 shadow-sm"><b>{u.name}</b><div className="text-sm text-gray-500">{u.mobile}</div></div>)}</div></div> }
-function SuccessPage({go}:{go:(r:string,t?:string)=>void}){ return <div className="flex flex-col items-center pt-24 px-6 text-center"><span className="w-20 h-20 rounded-full bg-orange-400 flex items-center justify-center text-white text-4xl font-extrabold">!</span><h1 className="text-2xl font-extrabold mt-4">Request Sent!</h1><p className="text-gray-500 mt-1">Your request is now <b className="text-orange-500">Pending</b>. You will see it as <b className="text-green-600">Success</b> in History once it is processed.</p><button onClick={()=>go('home','home')} style={{background:G}} className="text-white font-bold rounded-full px-10 py-3 mt-6">Go Home</button><button onClick={()=>go('history')} className="mt-3 text-[#2f80ed] font-semibold">View History</button></div> }
+function SuccessPage({go}:{go:(r:string,t?:string)=>void}){ return <div className="flex flex-col items-center pt-24 px-6 text-center"><span className="w-20 h-20 rounded-full flex items-center justify-center" style={{background:'#e8f9ec'}}><I d={P.check} size={44} color={G}/></span><h1 className="text-2xl font-extrabold mt-4">Request Sent!</h1><p className="text-gray-500 mt-1">Your request is now <b className="text-orange-500">Pending</b>. You will see it as <b className="text-green-600">Success</b> in History once it is processed.</p><button onClick={()=>go('home','home')} style={{background:G}} className="text-white font-bold rounded-full px-10 py-3 mt-6">Go Home</button><button onClick={()=>go('history')} className="mt-3 text-[#2f80ed] font-semibold">View History</button></div> }
 function TransferPage({back, bal, done}:{back:()=>void; bal:Bal; done:(amt:number,from:string)=>void}){
   const [amt,setAmt]=useState(''); const [from,setFrom]=useState('main')
   return <div><Head title="Transfer" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><p className="text-sm text-gray-500">Main: ৳{availMain(bal)} • Drive: ৳{availDrive(bal)}</p>
@@ -867,10 +909,36 @@ const PRIVACY_POLICY_BN: string[] = [
   'আপনার তথ্য কখনো কারো কাছে বিক্রি করা হয় না।',
   'আপনি চাইলে যেকোনো সময় আপনার account ও সব তথ্য মুছে ফেলতে বলতে পারেন। এজন্য Helpline-এ যোগাযোগ করুন — আপনার অনুরোধ অনুযায়ী account মুছে দেওয়া হবে।'
 ]
-function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn}:{title:string; back:()=>void; say:(m:string)=>void; logout:()=>void; bal:Bal; phone:string; verifyPinFn:(pin:string)=>Promise<boolean>; setPinFn:(pin:string)=>Promise<void>}){
+/** Short human summary of this device/browser from the user agent, shown
+ *  on the My Device page next to the real device id. */
+function deviceSummary(): string {
+  const ua = navigator.userAgent
+  const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : /Windows/i.test(ua) ? 'Windows' : /Mac OS/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : 'Unknown device'
+  const br = /Edg\//i.test(ua) ? 'Edge' : /OPR\//i.test(ua) ? 'Opera' : /Chrome/i.test(ua) ? 'Chrome' : /Firefox/i.test(ua) ? 'Firefox' : /Safari/i.test(ua) ? 'Safari' : 'Browser'
+  return `${os} • ${br}`
+}
+function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn, onComplain}:{title:string; back:()=>void; say:(m:string)=>void; logout:()=>void; bal:Bal; phone:string; verifyPinFn:(pin:string)=>Promise<boolean>; setPinFn:(pin:string)=>Promise<void>; onComplain:(text:string)=>Promise<boolean>}){
   const [v,setV]=useState('')
   const [curPin,setCurPin]=useState(''); const [newPin,setNewPin]=useState(''); const [busy,setBusy]=useState(false)
-  const info:Record<string,string>={ 'Membership':'Your plan: GOLD (Demo). Membership benefits and upgrade options will appear here.','My Device':'Device: Android (this browser) • Demo device ID: DT-DEMO-001','Device lock':'Device lock is OFF (demo). Toggle in a real build would lock this account to one device.','Seller/Vendor':'Seller/Vendor panel (demo). Apply to become a vendor from here.','Two Step':'Two-step verification is OFF (demo).','Api key':'Your demo API key: dt_demo_xxxxxxxxxxxx — never share a real key publicly.','Blood Donate':'Blood Donate (demo): register as a donor or search donors by group.','Language':'Language: English / বাংলা — demo toggle below.','Refer':'Your demo referral code: DREAMS2026. Share it with friends.','Share':'Share DreamsTelecom with friends (demo).','Complain':'Write your complain below and submit (demo — saved locally).','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Withdrawal':'Coins: 0 • Withdrawal (demo). Minimum withdrawal rules would apply in the real app.','Notification':'See the Notice page for the latest announcement.','Change Pin':'Change your 4-digit transaction PIN.','Change Password':'To change your login password, please contact the helpline.'}
+  const [confirmLogout,setConfirmLogout]=useState(false)
+  const [complainBusy,setComplainBusy]=useState(false); const [complainDone,setComplainDone]=useState(false)
+  const referCode = `DREAMS${phone.replace(/\D/g,'').slice(-6)}`
+  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'Share DreamsTelecom with friends.','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Notification':'See the Notice page for the latest announcement.','Change Pin':'Change your 4-digit transaction PIN.','Change Password':'Forgot your password or PIN? Please contact the helpline — your access will be reset after verification.'}
+  const submitComplain = async ()=>{
+    if(complainBusy) return
+    const text = v.trim()
+    if(!text){ say('আগে আপনার অভিযোগটি লিখুন'); return }
+    setComplainBusy(true)
+    const ok = await onComplain(text)
+    setComplainBusy(false)
+    if(ok){ setComplainDone(true); setV('') } else { say('অভিযোগ পাঠানো যায়নি — আবার চেষ্টা করুন') }
+  }
+  const shareRefer = async ()=>{
+    const text = `DreamsTelecom-এ আমার referral code: ${referCode}`
+    const nav = navigator as Navigator & { share?: (d:{title?:string; text?:string})=>Promise<void> }
+    if(typeof nav.share==='function'){ try{ await nav.share({ title:'DreamsTelecom', text }) }catch{ /* user closed the share sheet */ } return }
+    void copyText(referCode, say)
+  }
   const savePin = async ()=>{
     if(busy) return
     if(!/^\d{4}$/.test(curPin)){ say('Enter your current 4-digit PIN'); return }
@@ -886,23 +954,30 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
   return <div><Head title={title||'Details'} back={back}/><div className="m-3 bg-white rounded-2xl shadow-sm p-5 space-y-4">
     {title==='Privacy Policy'
       ? <div className="space-y-3">{PRIVACY_POLICY_BN.map((para,i)=><p key={i} className="text-gray-700 leading-relaxed">{para}</p>)}</div>
-      : <p className="text-gray-700 leading-relaxed">{info[title]||'This is a demo detail page for '+title+'.'}</p>}
+      : title==='My Device'
+      ? <div className="space-y-2"><p className="text-gray-700 leading-relaxed">এই device থেকেই আপনার account-এ login করা আছে।</p><p className="text-gray-700">Device: <b>{deviceSummary()}</b></p><p className="text-gray-700">Device ID: <span className="font-mono text-[13px] break-all">{getDeviceId()}</span></p><p className="text-sm text-gray-500 leading-relaxed">নতুন device থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয়।</p></div>
+      : title==='Refer'
+      ? <div className="space-y-3"><p className="text-gray-700 leading-relaxed">বন্ধুদের DreamsTelecom-এ আনুন — আপনার নিজের referral code:</p><div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center font-extrabold text-xl tracking-widest">{referCode}</div><div className="flex gap-2"><button onClick={()=>void copyText(referCode, say)} style={{background:G}} className="flex-1 text-white font-bold rounded-xl py-3">Copy</button><button onClick={()=>void shareRefer()} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">Share</button></div></div>
+      : title==='Logout'
+      ? <p className="text-gray-700 leading-relaxed">Logout করবেন?</p>
+      : <p className="text-gray-700 leading-relaxed">{info[title]||''}</p>}
     {title==='Change Pin' && <><input value={curPin} onChange={e=>setCurPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="Current PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={newPin} onChange={e=>setNewPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="New PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={savePin} disabled={busy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{busy?'Saving…':'Save'}</button></>}
-    {title==='Complain' && <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="Write your complain…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>say('Complain submitted (demo)')} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Submit</button></>}
-    {title==='Language' && <div className="flex gap-2"><button onClick={()=>say('Language: English')} style={{background:G}} className="flex-1 text-white font-bold rounded-xl py-3">English</button><button onClick={()=>say('ভাষা: বাংলা (demo)')} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">বাংলা</button></div>}
-    {title==='Withdrawal' && <p className="text-sm text-gray-500">Account: {phone} • Main ৳{availMain(bal)} • Drive ৳{availDrive(bal)}</p>}
-    {title==='Logout' && <button onClick={logout} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>}
+    {title==='Complain' && (complainDone
+      ? <div className="text-center space-y-2 py-2"><span className="inline-flex w-14 h-14 rounded-full items-center justify-center" style={{background:'#e8f9ec'}}><I d={P.check} size={30} color={G}/></span><p className="font-bold text-gray-700">অভিযোগ পৌঁছেছে</p><p className="text-sm text-gray-500">ধন্যবাদ — আমাদের টিম আপনার অভিযোগটি দেখবে।</p></div>
+      : <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="আপনার অভিযোগ লিখুন…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>void submitComplain()} disabled={complainBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{complainBusy?'পাঠানো হচ্ছে…':'Submit'}</button></>)}
+    {title==='Logout' && (confirmLogout
+      ? <div className="flex gap-2"><button onClick={logout} className="flex-1 bg-red-500 text-white font-bold rounded-xl py-3">হ্যাঁ, Logout করুন</button><button onClick={()=>setConfirmLogout(false)} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">থাক</button></div>
+      : <button onClick={()=>setConfirmLogout(true)} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>)}
   </div></div>
 }
 function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void}){
-  const items:[string,string][]=[['Home','home'],['Live recharge','recharge'],['History','history'],['My shop History','shop'],['Membership','detail'],['Notification','notice'],['My Device','detail'],['Device lock','detail'],['Seller/Vendor','detail'],['Two Step','detail'],['Api key','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail'],['Blood Donate','detail']]
-  const others:[string,string][]=[['Language','detail'],['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
+  const items:[string,string][]=[['Home','home'],['Live recharge','recharge'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
+  const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
   const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='recharge') go('recharge','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
   const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="w-full flex items-center gap-4 px-5 py-[13px] text-left hover:bg-gray-50"><span style={{color:G}} className="text-lg w-6 text-center">{label==='Home'?'⌂':label==='History'?'🕐':label==='Blood Donate'?'🩸':label==='Logout'?'➜':'•'}</span><span className="text-[16px]">{label}</span></button>
   return <div className="fixed inset-0 z-40 flex"><div className="absolute inset-0 bg-black/50" onClick={close}/>
     <div className="relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
-      <div style={{background:G}} className="p-5 pt-8"><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div>
-      <div className="flex items-center gap-2 mt-1"><span className="text-white">🪙 0</span><button onClick={()=>tap('Withdrawal','detail')} className="border-2 border-white text-white font-bold rounded-lg px-3 py-1">Withdrawal</button></div></div>
+      <div style={{background:G}} className="p-5 pt-8"><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div></div>
       <div className="py-2">{items.map(([l,r])=><Row key={l} label={l} r={r}/>)}</div>
       <div className="border-t px-5 pt-3 pb-1 text-gray-400 font-semibold">Others</div>
       <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="w-full flex items-center gap-4 px-5 py-[13px] text-left"><span style={{color:G}} className="w-6 text-center">•</span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
