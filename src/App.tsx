@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, createComplaint, createHeldRequest, createRequest, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type UserDoc } from './dbLayer'
-import { normalizeMobile, validateTargetNumber } from './operatorPrefixes'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
 import { isFirebaseReady } from './firebase'
 
 const DB_ERROR_MSG = 'Database-এর সাথে সংযোগে সমস্যা হচ্ছে — internet check করে আবার চেষ্টা করুন।'
-function DbBanner(){ return <div className="sticky top-0 z-[60] bg-red-600 text-white text-[13px] font-semibold px-4 py-2.5 text-center leading-snug">{DB_ERROR_MSG}</div> }
+function DbBanner(){ return <div className="sticky top-0 z-[60] bg-red-600 text-white text-[13px] font-semibold px-4 py-2.5 leading-snug flex items-center justify-center gap-3"><span className="text-center">{DB_ERROR_MSG}</span><button onClick={()=>window.location.reload()} className="underline font-bold shrink-0 whitespace-nowrap">আবার চেষ্টা করুন</button></div> }
 
 const G = '#00b517'
 const DEMO_PHONE = '01646464646'
@@ -19,14 +19,23 @@ const availDrive = (b: Bal) => b.drive - (b.holdDrive ?? 0)
 /** Shown on every spending confirm screen: the amount is held right away
  *  and returns to the balance if the request is rejected. */
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean }
-type Offer = { id: number; op: string; title: string; price: number; validity: string; kind: string }
-type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean; target?: string; operator?: string }
+type Offer = { id: number; op: string; title: string; price: number; validity: string; category?: string; kind: string }
+type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
 type UserT = { name: string; mobile: string }
 type Stage = 'boot' | 'login' | 'devicePin' | 'changePin' | 'app'
 
-const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, validity: o.validity, kind })
+const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, validity: o.validity, category: o.category, kind })
+
+/** '2026-12' (a month input's value) → 'December 2026' for request details. */
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
+function fmtMonth(v: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(v.trim())
+  if (!m) return v
+  const name = MONTH_NAMES[Number(m[2]) - 1]
+  return name ? `${name} ${m[1]}` : v
+}
 
 function load<T>(k:string, d:T):T { try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d }catch{ return d } }
 function save(k:string, v:unknown){ localStorage.setItem(k, JSON.stringify(v)) }
@@ -99,7 +108,7 @@ export default function App(){
   const [requests, setRequests] = useState<Req[]>([])
   const [notices, setNotices] = useState<NoticeT[]>([])
   const [shop, setShop] = useState(()=>load('dt_shop',''))
-  const [tally, setTally] = useState<{id:number;name:string;amount:number;note:string}[]>(()=>load('dt_tally',[]))
+  const [tally, setTally] = useState<TallyEntry[]>(()=>normalizeTallyEntries(load('dt_tally',[])))
   const [contacts, setContacts] = useState<UserT[]>(()=>load('dt_contacts', []))
   const [operators, setOperators] = useState<OperatorItem[]>(BUILTIN_OPERATORS)
   const [regOffers, setRegOffers] = useState<OfferItem[]>(BUILTIN_OFFERS)
@@ -116,6 +125,9 @@ export default function App(){
   const [detail, setDetail] = useState('')
   const [payMethodItem, setPayMethodItem] = useState<PayMethodItem|null>(null)
   const [operator, setOperator] = useState('')
+  const [topupSeed, setTopupSeed] = useState<{num:string; amt:string; nonce:number}>({ num:'', amt:'20', nonce:0 })
+  const [contactPick, setContactPick] = useState<{apply:(n:string)=>void}|null>(null)
+  const shopSynced = useRef(false)
   const [driveOp, setDriveOp] = useState<string|null>(null)
   const [regOp, setRegOp] = useState<string|null>(null)
   const [query, setQuery] = useState('')
@@ -179,7 +191,12 @@ export default function App(){
     const un8 = subscribePayMethods(keep(setPayMethods), onErr)
     const un9 = subscribeBanners(keep(setBanners), onErr)
     const un10 = subscribeSupport(setSupport, onErr)
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10() }
+    // Shop tally: one-time migration of any pre-sync local entries, then
+    // the live subcollection feed. An empty delivery never wipes the
+    // local cache view (adds/deletes update state optimistically anyway).
+    void migrateLegacyTally(phone)
+    const un11 = subscribeTally(phone, (list)=>{ if(list.length) setTally(list) }, onErr)
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11() }
   },[stage, phone])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -187,25 +204,70 @@ export default function App(){
     return subscribeUserDoc(phone, u=>{ if(u){ setUserDoc(u); setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive, holdMain: u.holdMain ?? 0, holdDrive: u.holdDrive ?? 0 } })) } }, onErr)
   },[stage, session, phone])
 
+  // The profile's shopName (Firestore) is the durable copy of the shop
+  // name: adopt it once when it first arrives; after that, local edits
+  // in this session win (and are written back by handleShopName).
+  useEffect(()=>{
+    if(!shopSynced.current && userDoc?.shopName){ shopSynced.current = true; setShop(userDoc.shopName) }
+  },[userDoc])
+
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
   const go = (r:string, t?:string)=>{ if(r==='drive') setDriveOp(null); if(r==='offers') setRegOp(null); setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
   const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setDbError(''); setAuthView('login'); setStage('login') }
   const addContact = (u:UserT)=>{ setContacts(c=> c.some(x=>x.mobile===u.mobile)? c : [...c, u]) }
 
+  // ── Shop name + tally (Firestore-synced; state updates are optimistic
+  // and the subscription echoes the same data back) ──────────────────────
+  const handleShopName = (s:string)=>{
+    setShop(s)
+    if(s){ void dbSetShopName(phone, s).catch(e=>console.error(e)); say('দোকানের নাম সেভ হয়েছে') }
+  }
+  const addTally = (draft: Omit<TallyEntry,'id'|'at'>)=>{
+    const e: TallyEntry = { ...draft, id: String(Date.now()), at: Date.now() }
+    setTally(prev=>[e, ...prev])
+    void addTallyEntry(phone, e).catch(err=>console.error(err))
+  }
+  const editTally = (id:string, patch: Partial<TallyEntry>)=>{
+    setTally(prev=>prev.map(t=> t.id===id ? { ...t, ...patch } : t))
+    void updateTallyEntry(phone, id, patch).catch(err=>console.error(err))
+  }
+  const removeTally = (id:string)=>{
+    setTally(prev=>prev.filter(t=>t.id!==id))
+    void deleteTallyEntry(phone, id).catch(err=>console.error(err))
+  }
+
+  // ── Topup entry points (operator grid, saved contact, repeat recharge)
+  const opNameForNumber = (num:string): string=>{
+    const label = detectOperatorLabel(num)
+    if(!label) return ''
+    const names = operators.map(o=>o.name)
+    return names.find(n=>n.toLowerCase()===label.toLowerCase()) ?? names.find(n=>n.toLowerCase().includes(label.toLowerCase())) ?? ''
+  }
+  const openTopupFor = (num:string, amt?:number, opName?:string)=>{
+    setOperator(opName ?? '')
+    setTopupSeed({ num: normalizeMobile(num), amt: amt ? String(amt) : '20', nonce: Date.now() })
+    go('topup')
+  }
+  const buyFromSearch = (o:Offer)=>{
+    const isDrive = o.kind==='Drive'
+    if(isDrive){ go('drive'); setDriveOp(o.op) } else { go('offers'); setRegOp(o.op) }
+    openNumGate(o, isDrive ? 'Drive' : 'Regular Offer', isDrive ? 'drive' : 'main')
+  }
+
   const requirePin = (desc:string, run:()=>void)=>{
     if(!isFirebaseReady){ run(); return }
-    if(userDoc?.mustChangePin){ say('Please set your PIN first'); return }
+    if(userDoc?.mustChangePin){ say('আগে আপনার PIN সেট করুন'); return }
     setPinGate({desc, run}); setPinGateValue(''); setPinGateError(''); setPinGateBusy(false)
   }
   const confirmPinGate = async ()=>{
     if(!pinGate || pinGateBusy) return
-    if(pinGateValue.length!==4){ setPinGateError('Enter your 4-digit PIN'); return }
+    if(pinGateValue.length!==4){ setPinGateError('আপনার 4-digit PIN দিন'); return }
     setPinGateBusy(true)
     try{
       const ok = await verifyPin(phone, pinGateValue)
-      if(!ok){ setPinGateError('Wrong PIN'); setPinGateBusy(false); return }
+      if(!ok){ setPinGateError('ভুল PIN'); setPinGateBusy(false); return }
       const run = pinGate.run; setPinGate(null); setPinGateValue(''); run()
-    }catch(e){ console.error(e); setPinGateError('Could not verify PIN. Please try again.'); setPinGateBusy(false) }
+    }catch(e){ console.error(e); setPinGateError('PIN যাচাই করা যায়নি — আবার চেষ্টা করুন।'); setPinGateBusy(false) }
   }
 
   // Drive packs / Regular Offers: ask for the target number first and check
@@ -264,12 +326,12 @@ export default function App(){
 
   const handleLogin = async (m:string, pw:string): Promise<string|null>=>{
     const mobile = m.trim()
-    if(!mobile) return 'Enter your mobile number.'
+    if(!mobile) return 'মোবাইল নম্বর দিন।'
     if(!isFirebaseReady){
       save('dt_session', mobile); setSession(mobile); setStage('app'); return null
     }
     try{ await signInUser(mobile, pw); setAuthError(''); return null }
-    catch(e){ return e instanceof Error ? e.message : 'Wrong mobile number or password.' }
+    catch(e){ return e instanceof Error ? e.message : 'মোবাইল নম্বর বা পাসওয়ার্ড ভুল হয়েছে।' }
   }
   const handleSignup = async (m:string, name:string, pw:string, pin:string): Promise<string|null>=>{
     const mobile = m.trim()
@@ -283,7 +345,7 @@ export default function App(){
       try{ await trustDevice(mobile, getDeviceId()) }catch(e){ console.error(e) }
       try{ const profile = await getUserDoc(mobile); if(profile) setUserDoc(profile) }catch{}
       setStage('app'); return null
-    }catch(e){ return e instanceof Error ? e.message : 'Could not create account. Please try again.' }
+    }catch(e){ return e instanceof Error ? e.message : 'Account খোলা যায়নি — আবার চেষ্টা করুন।' }
   }
   const handleDevicePin = async (pin:string): Promise<string|null>=>{
     try{
@@ -298,11 +360,11 @@ export default function App(){
       const next = deviceAttempts + 1; setDeviceAttempts(next)
       if(next>=3){
         await signOutUser(); localStorage.removeItem('dt_session'); setSession(null)
-        setAuthError('Too many wrong PIN attempts. Please log in again.')
+        setAuthError('অনেকবার ভুল PIN দেওয়া হয়েছে। আবার Login করুন।')
         setStage('login'); setAuthView('login'); return null
       }
-      return `Wrong PIN. ${3-next} attempt${3-next===1?'':'s'} left.`
-    }catch(e){ console.error(e); return 'Could not verify PIN. Please try again.' }
+      return `ভুল PIN। আর ${3-next} বার চেষ্টা করা যাবে।`
+    }catch(e){ console.error(e); return 'PIN যাচাই করা যায়নি — আবার চেষ্টা করুন।' }
   }
   const handleChangePin = async (newPin:string): Promise<string|null>=>{
     try{
@@ -310,10 +372,10 @@ export default function App(){
       await trustDevice(phone, getDeviceId())
       setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev)
       setStage('app'); return null
-    }catch(e){ console.error(e); return 'Could not set PIN. Please try again.' }
+    }catch(e){ console.error(e); return 'PIN সেট করা যায়নি — আবার চেষ্টা করুন।' }
   }
   const myHist: Hist[] = useMemo(()=>{
-    const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status }))
+    const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status, target:r.target, operator:r.operator }))
     // Entries from the old localStorage history are NOT server requests:
     // they are marked `local` so the UI labels them আগের হিসাব instead of
     // dressing them up with a (fake) live status chip.
@@ -349,44 +411,63 @@ export default function App(){
     <Toast msg={toast}/>
     {pinGate && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>{ if(!pinGateBusy) setPinGate(null) }}/>
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
-        <h2 className="font-bold text-lg">Confirm with PIN</h2>
+        <h2 className="font-bold text-lg">PIN দিয়ে নিশ্চিত করুন</h2>
         <p className="text-sm text-gray-600">{pinGate.desc}</p>
-        <input value={pinGateValue} onChange={e=>setPinGateValue(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+        <input value={pinGateValue} onChange={e=>setPinGateValue(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="আপনার 4-digit PIN দিন" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
         {!!pinGateError && <p className="text-red-600 text-sm font-semibold">{pinGateError}</p>}
-        <button onClick={confirmPinGate} disabled={pinGateBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{pinGateBusy?'Checking…':'Confirm'}</button>
-        <button onClick={()=>setPinGate(null)} disabled={pinGateBusy} className="w-full text-gray-500 py-1">Cancel</button>
+        <button onClick={confirmPinGate} disabled={pinGateBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{pinGateBusy?'যাচাই হচ্ছে…':'নিশ্চিত করুন'}</button>
+        <button onClick={()=>setPinGate(null)} disabled={pinGateBusy} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
     {numGate && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>setNumGate(null)}/>
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
-        <h2 className="font-bold text-lg">Enter mobile number</h2>
+        <h2 className="font-bold text-lg">মোবাইল নম্বর দিন</h2>
         <p className="text-sm text-gray-600">{numGate.offer.title} — <b>{numGate.offer.op}</b> • ৳{numGate.offer.price}<br/>যে নম্বরে প্যাকটি পাঠাতে চান সেটি দিন। নম্বরটি {numGate.offer.op}-এর হতে হবে।</p>
-        <div className="flex gap-2 items-center"><input value={numGateValue} onChange={e=>setNumGateValue(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={(n)=>{ setNumGateValue(n); setNumGateError('') }} unavailable={()=>setNumGateError('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
+        <div className="flex gap-2 items-center"><input value={numGateValue} onChange={e=>setNumGateValue(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={(n)=>{ setNumGateValue(n); setNumGateError('') }} unavailable={()=>{ if(contacts.length){ setContactPick({ apply:(n)=>{ setNumGateValue(n); setNumGateError('') } }) } else setNumGateError('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
         {!!numGateError && <p className="text-red-600 text-sm font-semibold">{numGateError}</p>}
-        <button onClick={confirmNumGate} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Continue</button>
-        <button onClick={()=>setNumGate(null)} className="w-full text-gray-500 py-1">Cancel</button>
+        <button onClick={confirmNumGate} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">চালিয়ে যান</button>
+        <button onClick={()=>setNumGate(null)} className="w-full text-gray-500 py-1">বাতিল</button>
+      </div></div>}
+    {contactPick && <div className="fixed inset-0 z-[80] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>setContactPick(null)}/>
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-2 max-h-[80dvh] overflow-y-auto">
+        <h2 className="font-bold text-lg">Saved contacts থেকে নম্বর নিন</h2>
+        {contacts.map((c,i)=><button key={i} onClick={()=>{ contactPick.apply(normalizeMobile(c.mobile)); setContactPick(null) }} className="w-full text-left bg-gray-50 hover:bg-gray-100 rounded-xl px-4 py-3"><b>{c.name}</b><div className="text-sm text-gray-500">{c.mobile}</div></button>)}
+        <button onClick={()=>setContactPick(null)} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
     {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices}/>}
     {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
-    {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
-    {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
+    {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{ setOperator(op); setTopupSeed({ num:'', amt:'20', nonce:Date.now() }); go('topup') }}/>}
+    {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
     {route==='offers' && (regOp===null
       ? <OfferChooser title="Regular offer" operators={operators} items={regOffers} back={()=>go('home','home')} pick={(name)=>setRegOp(name)}/>
       : <OperatorOfferList key={'reg-'+regOp} title="Regular offer" op={regOp} operators={operators} offers={regOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===regOp.trim().toLowerCase()).map(o=>toOffer(o,'Regular offer'))} back={()=>setRegOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Regular Offer','main')}/>)}
     {route==='drive' && (driveOp===null
       ? <OfferChooser title="Drive" operators={operators} items={driveOffers} back={()=>go('home','home')} pick={(name)=>setDriveOp(name)}/>
       : <OperatorOfferList key={'drive-'+driveOp} title="Drive" op={driveOp} operators={operators} offers={driveOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===driveOp.trim().toLowerCase()).map(o=>toOffer(o,'Drive'))} back={()=>setDriveOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Drive','drive')} useDrive/>)}
-    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc }))} say={say}/>}
+    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc,extra)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>{
+      const parts = [`Account ${acc}`, `৳${amt}`]
+      if(extra.month) parts.push(`Bill month: ${fmtMonth(extra.month)}`)
+      if(extra.meterType) parts.push(`Meter: ${extra.meterType}`)
+      if(extra.smsNumber) parts.push(`SMS: ${extra.smsNumber}`)
+      submitRequest({ type:'Billpay', title:t, detail:parts.join(' • '), amount:amt, kind:'main', account:acc, billMonth: extra.month || undefined, meterType: extra.meterType || undefined, smsNumber: extra.smsNumber || undefined })
+    })} say={say}/>}
     {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
-    {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })}/>}
-    {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
-    {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
-    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
+    {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>{
+      // Duplicate-TrxID guard: the same Transaction ID may not be reused
+      // while an earlier Add Balance request with it is Pending or was
+      // already accepted (a Rejected one does not block a fresh try).
+      const dup = requests.some(r=> r.type==='Add Balance' && (r.status==='Pending' || r.status==='Success') && (r.trxId || r.trxid || '').trim().toLowerCase() === trxId.trim().toLowerCase())
+      if(dup){ say('এই Transaction ID দিয়ে আগেই একটি request করা হয়েছে।'); return }
+      requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })
+    }}/>}
+    {route==='shop' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
+    {route==='tally' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
+    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount), h.operator || opNameForNumber(h.target || ''))}/>}
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
-    {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
-    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ addContact(u); say('User added'); go('recharge','recharge') }}/>}
-    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts}/>}
+    {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} buyOffer={buyFromSearch} back={()=>go('home','home')}/>}
+    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} exists={(m)=>contacts.some(c=>normalizeMobile(c.mobile)===m)} add={(u)=>{ addContact(u); say('Contact সেভ হয়েছে'); go('recharge','recharge') }}/>}
+    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts} pick={(u)=>openTopupFor(u.mobile, undefined, opNameForNumber(u.mobile))}/>}
     {route==='success' && <SuccessPage go={go}/>}
     {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone} verifyPinFn={async (pin:string)=>{ if(!isFirebaseReady) return true; return verifyPin(phone, pin) }} setPinFn={async (pin:string)=>{ await dbSetPin(phone, pin); setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev) }} onComplain={async (text:string)=>{ try{ await createComplaint({ userPhone: phone, name: userDoc?.name || '', text }); return true }catch(e){ console.error(e); return false } }} />}
     {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{
@@ -414,18 +495,18 @@ function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(
       <svg viewBox="0 0 430 30" className="absolute bottom-0 left-0 w-full"><path d="M0 30 Q215 -10 430 30 Z" fill="#fff"/></svg>
     </div>
     <div className="px-6 pt-4 space-y-4">
-      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.phone}/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="flex-1 text-[16px] min-w-0"/></label>
-      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="Password" type="password" className="flex-1 text-[16px] min-w-0"/></label>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.phone}/><input value={m} onChange={e=>setM(e.target.value)} placeholder="মোবাইল নম্বর" inputMode="tel" className="flex-1 text-[16px] min-w-0"/></label>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="পাসওয়ার্ড" type="password" className="flex-1 text-[16px] min-w-0"/></label>
       {!!(err||externalErr) && <p className="text-red-600 text-sm font-semibold -mt-2">{err||externalErr}</p>}
-      <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">Forgot password/pin ?</button></div>
-      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 text-[17px] font-bold shadow disabled:opacity-60">{busy?'Checking…':'Login'}</button>
-      <p className="text-center text-[16px]">New User ? <button onClick={goSignup} style={{color:G}} className="font-bold">Sign Up</button></p>
+      <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">পাসওয়ার্ড / PIN ভুলে গেছেন?</button></div>
+      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 text-[17px] font-bold shadow disabled:opacity-60">{busy?'যাচাই হচ্ছে…':'Login'}</button>
+      <p className="text-center text-[16px]">নতুন account খুলবেন? <button onClick={goSignup} style={{color:G}} className="font-bold">Sign Up</button></p>
       <div className="flex items-center gap-3 pt-2"><div className="flex-1 h-px bg-gray-300"/><span className="text-gray-500 font-semibold">Helpline</span><div className="flex-1 h-px bg-gray-300"/></div>
       <div className="grid grid-cols-4 gap-2 pb-8">
         {[['WhatsApp','#25D366'],['Telegram','#229ED9'],['Facebook','#1877F2'],['Helpline','#2f80ed']].map(([t,c])=>(
           <button key={t} onClick={goHelpline} className="border border-gray-300 rounded-xl py-3 flex flex-col items-center gap-2"><span style={{background:c}} className="w-11 h-11 rounded-lg flex items-center justify-center text-white text-lg font-bold">{t[0]}</span><span className="text-[13px] text-[#1e3a5f]">{t}</span></button>))}
       </div>
-      <p className="text-center text-xs text-gray-400 pb-4">Use the mobile number and password you signed up with.</p>
+      <p className="text-center text-xs text-gray-400 pb-4">Sign Up করার সময় যে মোবাইল নম্বর ও পাসওয়ার্ড দিয়েছিলেন, তা দিয়েই Login করুন।</p>
     </div>
   </div>
 }
@@ -434,52 +515,52 @@ function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:strin
   const submit = async ()=>{
     if(busy) return
     const mobile=m.trim()
-    if(!/^01[3-9]\d{8}$/.test(mobile)){ setErr('Enter a valid Bangladeshi mobile number.'); return }
-    if(p.length<6){ setErr('Password must be at least 6 characters.'); return }
-    if(p!==cp){ setErr('Passwords do not match.'); return }
-    if(!/^\d{4}$/.test(pin)){ setErr('Transaction PIN must be exactly 4 digits.'); return }
+    if(!/^01[3-9]\d{8}$/.test(mobile)){ setErr('সঠিক বাংলাদেশি মোবাইল নম্বর দিন।'); return }
+    if(p.length<6){ setErr('পাসওয়ার্ড কমপক্ষে 6 অক্ষরের হতে হবে।'); return }
+    if(p!==cp){ setErr('দুটি পাসওয়ার্ড মিলছে না।'); return }
+    if(!/^\d{4}$/.test(pin)){ setErr('Transaction PIN ঠিক 4 সংখ্যার হতে হবে।'); return }
     setBusy(true); setErr(''); const e = await done(mobile, n.trim(), p, pin); setBusy(false); if(e) setErr(e)
   }
   return <div><Head title="Sign Up" back={back}/><div className="px-6 pt-6 space-y-4">
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Full name</span><input value={n} onChange={e=>setN(e.target.value)} type="text" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Mobile number</span><input value={m} onChange={e=>setM(e.target.value)} type="tel" inputMode="tel" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Password</span><span className="relative block mt-1"><input value={p} onChange={e=>setP(e.target.value)} type={showPw?'text':'password'} className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12"/><button type="button" onClick={()=>setShowPw(s=>!s)} aria-label={showPw?'Hide password':'Show password'} className="absolute right-3 top-1/2 -translate-y-1/2"><I d={showPw?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></span></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Confirm password</span><input value={cp} onChange={e=>setCp(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4-digit)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">এই PIN দিয়ে প্রতিটি টাকার request confirm করবেন</span></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">পুরো নাম</span><input value={n} onChange={e=>setN(e.target.value)} type="text" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">মোবাইল নম্বর</span><input value={m} onChange={e=>setM(e.target.value)} type="tel" inputMode="tel" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">পাসওয়ার্ড</span><span className="relative block mt-1"><input value={p} onChange={e=>setP(e.target.value)} type={showPw?'text':'password'} className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12"/><button type="button" onClick={()=>setShowPw(s=>!s)} aria-label={showPw?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান'} className="absolute right-3 top-1/2 -translate-y-1/2"><I d={showPw?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></span></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">আবার পাসওয়ার্ড</span><input value={cp} onChange={e=>setCp(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4 সংখ্যার)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">এই PIN দিয়ে প্রতিটি টাকার request confirm করবেন</span></label>
     {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
-    <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Creating…':'Create Account'}</button>
-    <p className="text-center text-sm text-gray-500">Your password is protected by Firebase secure sign-in.</p></div></div>
+    <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'তৈরি হচ্ছে…':'Account খুলুন'}</button>
+    <p className="text-center text-sm text-gray-500">আপনার পাসওয়ার্ড নিরাপদ sign-in ব্যবস্থায় সুরক্ষিত থাকে।</p></div></div>
 }
 function DevicePinScreen({phone, onSubmit, onCancel}:{phone:string; onSubmit:(pin:string)=>Promise<string|null>; onCancel:()=>void}){
   const [pin,setPin]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
-  const submit = async ()=>{ if(busy) return; if(!/^\d{4}$/.test(pin)){ setErr('Enter your 4-digit PIN'); return } setBusy(true); setErr(''); const e = await onSubmit(pin); setBusy(false); if(e) setErr(e) }
-  return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">New device check</h1></div>
+  const submit = async ()=>{ if(busy) return; if(!/^\d{4}$/.test(pin)){ setErr('আপনার 4-digit PIN দিন'); return } setBusy(true); setErr(''); const e = await onSubmit(pin); setBusy(false); if(e) setErr(e) }
+  return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">নতুন device যাচাই</h1></div>
     <div className="px-6 pt-6 space-y-4">
-      <p className="text-gray-600 text-sm">This device is not recognised for <b>{phone}</b>. Enter your transaction PIN to continue.</p>
+      <p className="text-gray-600 text-sm">এই device টি <b>{phone}</b> নম্বরের জন্য পরিচিত নয়। চালিয়ে যেতে আপনার transaction PIN দিন।</p>
       <p className="text-gray-600 text-sm">নতুন ফোন/ব্রাউজার থেকে login করেছেন বলেই এই অতিরিক্ত যাচাই — আপনার account-এর সুরক্ষার জন্য।</p>
-      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="আপনার 4-digit PIN দিন" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
       {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
-      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Checking…':'Continue'}</button>
-      <button onClick={onCancel} className="w-full text-gray-500 py-1">Cancel and log out</button>
+      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'যাচাই হচ্ছে…':'চালিয়ে যান'}</button>
+      <button onClick={onCancel} className="w-full text-gray-500 py-1">বাতিল করে log out করুন</button>
     </div></div>
 }
 function ChangePinScreen({onSubmit, onCancel}:{onSubmit:(pin:string)=>Promise<string|null>; onCancel:()=>void}){
   const [pin,setPin]=useState(''); const [cp,setCp]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
-  const submit = async ()=>{ if(busy) return; if(!/^\d{4}$/.test(pin)){ setErr('PIN must be exactly 4 digits.'); return } if(pin!==cp){ setErr('PINs do not match.'); return } setBusy(true); setErr(''); const e = await onSubmit(pin); setBusy(false); if(e) setErr(e) }
-  return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">Set your PIN</h1></div>
+  const submit = async ()=>{ if(busy) return; if(!/^\d{4}$/.test(pin)){ setErr('PIN ঠিক 4 digit হতে হবে।'); return } if(pin!==cp){ setErr('দুটি PIN মিলছে না।'); return } setBusy(true); setErr(''); const e = await onSubmit(pin); setBusy(false); if(e) setErr(e) }
+  return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">PIN সেট করুন</h1></div>
     <div className="px-6 pt-6 space-y-4">
-      <p className="text-gray-600 text-sm">Please set a new 4-digit transaction PIN to continue.</p>
-      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="New 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
-      <input value={cp} onChange={e=>setCp(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Confirm PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+      <p className="text-gray-600 text-sm">চালিয়ে যেতে নতুন একটি 4-digit transaction PIN সেট করুন।</p>
+      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="নতুন 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+      <input value={cp} onChange={e=>setCp(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="আবার নতুন PIN দিন" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
       {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
-      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Saving…':'Save PIN'}</button>
-      <button onClick={onCancel} className="w-full text-gray-500 py-1">Cancel and log out</button>
+      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'সেভ হচ্ছে…':'PIN সেভ করুন'}</button>
+      <button onClick={onCancel} className="w-full text-gray-500 py-1">বাতিল করে log out করুন</button>
     </div></div>
 }
 function Forgot({back}:{back:()=>void}){
-  return <div><Head title="Forgot password/pin" back={back}/><div className="px-6 pt-6 space-y-4">
-    <p className="text-gray-600 text-sm leading-relaxed">Forgot your password or PIN? Please contact the helpline — your access will be reset after verification.</p>
-    <button onClick={back} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Back to Login</button></div></div>
+  return <div><Head title="পাসওয়ার্ড / PIN ভুলে গেছেন" back={back}/><div className="px-6 pt-6 space-y-4">
+    <p className="text-gray-600 text-sm leading-relaxed">পাসওয়ার্ড বা PIN ভুলে গেছেন? Helpline-এ যোগাযোগ করুন — যাচাইয়ের পর আপনার access reset করে দেওয়া হবে।</p>
+    <button onClick={back} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Login-এ ফিরুন</button></div></div>
 }
 function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; openDrawer:()=>void}){
   return <div className="flex items-center gap-2 px-3 py-2.5 bg-white sticky top-0 z-20 shadow-sm">
@@ -508,10 +589,10 @@ function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
   const map:Record<string,string>={Recharge:'operator','Regular offer':'offers',Drive:'drive',Billpay:'billpay',History:'history','Add user':'adduser','My user':'myuser'}
   return <div className="grid grid-cols-3 gap-2.5 px-3">{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className="bg-white border border-gray-200 rounded-xl py-4 flex flex-col items-center gap-2 shadow-sm"><span className="w-12 h-12 rounded-xl bg-green-50 flex items-center justify-center text-2xl">{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span><span className="text-[15px] text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
 }
-function HistList({hist, limit}:{hist:Hist[]; limit?:number}){
+function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
-  if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">No item</p>
-  return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1">{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div></div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
+  if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">কিছু নেই</p>
+  return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1">{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>{!!onRepeat && !h.local && h.status==='Success' && h.type==='Recharge' && !!h.target && <button onClick={()=>onRepeat(h)} style={{color:G}} className="mt-1.5 text-[13px] font-bold underline">আবার recharge করুন</button>}</div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
 }
 /** Banner carousel shared by Home and the Recharge page: auto-advances
  *  every ~4 seconds, dots are tappable, and with no banners it renders
@@ -566,13 +647,20 @@ function OperatorPage({back, pick, operators}:{back:()=>void; pick:(op:string)=>
       <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op.name}</span></button>})}
   </div></div>
 }
-function Topup({operator, back, bal, done, say, verify}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>}){
-  const [num,setNum]=useState(''); const [amt,setAmt]=useState('20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
+function Topup({operator, back, bal, done, say, verify, initNum, initAmt, contacts}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>; initNum?:string; initAmt?:string; contacts?:UserT[]}){
+  const [num,setNum]=useState(initNum ?? ''); const [amt,setAmt]=useState(initAmt ?? '20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
+  const [showContacts,setShowContacts]=useState(false)
   const next=()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){say(v.error); return} setNum(v.number); if(!amt||+amt<=0){say('Enter amount'); return} setStep(2) }
   return <div className="pb-20"><Head title="Topup" back={back}/>
+    {showContacts && <div className="fixed inset-0 z-[80] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>setShowContacts(false)}/>
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-2 max-h-[80dvh] overflow-y-auto">
+        <h2 className="font-bold text-lg">Saved contacts থেকে নম্বর নিন</h2>
+        {(contacts??[]).map((c,i)=><button key={i} onClick={()=>{ setNum(normalizeMobile(c.mobile)); setShowContacts(false) }} className="w-full text-left bg-gray-50 hover:bg-gray-100 rounded-xl px-4 py-3"><b>{c.name}</b><div className="text-sm text-gray-500">{c.mobile}</div></button>)}
+        <button onClick={()=>setShowContacts(false)} className="w-full text-gray-500 py-1">বাতিল</button>
+      </div></div>}
     {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
       <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {operator?`• ${operator}`:''}</span><I d={P.plus} size={26}/></div>
-      <div className="flex gap-2 mt-3 items-center"><span className="border border-gray-200 rounded-lg p-2.5 text-xl">📦</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
+      <div className="flex gap-2 mt-3 items-center"><span className="border border-gray-200 rounded-lg p-2.5 text-xl">📦</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>{ if(contacts && contacts.length) setShowContacts(true); else say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
       <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>setAmt(e.target.value)} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
       {[20,49,100,150].map(v=><button key={v} onClick={()=>setAmt(String(v))} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
     </div>
@@ -627,18 +715,29 @@ function OfferChooser({title, operators, items, back, pick}:{title:string; opera
       <span className="text-[11px] text-gray-400">{t.count} {title==='Drive'?'pack':'offer'}{t.count===1?'':'s'}</span></button>})}
     </div></div>
 }
-/** One operator's Drive packs / Regular Offers: a search box (title filter)
- *  plus cards with the operator logo at the left, title, price line,
- *  validity, and a green Buy button that starts the usual number-entry →
- *  prefix validation → PIN → hold purchase flow. The catalogue data has no
- *  category or discount fields, so no chip or discount badge is shown. */
+/** One operator's Drive packs / Regular Offers: a search box (matches
+ *  title, operator, validity, price and category text, so "30GB",
+ *  "মিনিট" or "500" style queries work), category filter tabs when the
+ *  list has categories, and cards with the operator logo at the left,
+ *  title, price line, validity, an optional category chip, and a green
+ *  Buy button that starts the usual number-entry → prefix validation →
+ *  PIN → hold purchase flow. */
 function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDrive}:{title:string; op:string; operators:OperatorItem[]; offers:Offer[]; back:()=>void; bal:Bal; buy:(o:Offer)=>void; useDrive?:boolean}){
   const [q,setQ]=useState('')
-  const list=offers.filter(o=>o.title.toLowerCase().includes(q.trim().toLowerCase()))
+  const [cat,setCat]=useState('All')
+  const cats = Array.from(new Set(offers.map(o=>o.category).filter((c): c is string => !!c)))
+  const needle = q.trim().toLowerCase()
+  const list=offers.filter(o=>{
+    if(cat!=='All' && o.category!==cat) return false
+    if(!needle) return true
+    return `${o.title} ${o.op} ${o.validity} ${o.price} ${o.category ?? ''}`.toLowerCase().includes(needle)
+  })
   const item=operators.find(o=>o.name.trim().toLowerCase()===op.trim().toLowerCase())
   const logo=(item?OPERATOR_LOGOS[item.logoKey||item.name]:undefined)||OPERATOR_LOGOS[op]
+  const tabCls = (on:boolean)=>`px-3 py-1.5 rounded-full text-[13px] font-bold border whitespace-nowrap ${on?'text-white border-transparent':'bg-white border-gray-300 text-gray-600'}`
   return <div><Head title={`${title} — ${op}`} back={back}/>
     <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
+    {cats.length>0 && <div className="flex gap-1.5 px-3 pt-2.5 overflow-x-auto no-scrollbar">{['All',...cats].map(c=><button key={c} onClick={()=>setCat(c)} className={tabCls(cat===c)} style={cat===c?{background:G}:{}}>{c}</button>)}</div>}
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
     <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 flex items-center gap-3">
@@ -647,17 +746,22 @@ function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDri
         <div className="font-bold leading-snug">{o.title}</div>
         <div className="text-sm text-gray-500">price: ৳{o.price}</div>
         {!!o.validity && <div className="text-[13px] text-gray-500 flex items-center gap-1 mt-0.5"><I d={P.clock} size={14} color="#9ca3af"/><span>মেয়াদ: {o.validity}</span></div>}
+        {!!o.category && <span className="inline-block mt-1.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200">{o.category}</span>}
       </div>
       <button onClick={()=>buy(o)} style={{background:G}} className="shrink-0 text-white font-bold px-4 py-2.5 rounded-full shadow-sm active:scale-95">Buy ৳{o.price}</button>
     </div>)}</div></div>
 }
-function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string)=>void; say:(m:string)=>void; billers:BillerItem[]}){
+function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string,extra:{month:string;meterType:string;smsNumber:string})=>void; say:(m:string)=>void; billers:BillerItem[]}){
   const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
+  const [month,setMonth]=useState(''); const [meter,setMeter]=useState(''); const [sms,setSms]=useState('')
   if(sel) return <div><Head title={sel} back={()=>setSel('')}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
     <p className="text-sm text-gray-500">Main balance: ৳{availMain(bal)}</p>
     <input value={acc} onChange={e=>setAcc(e.target.value)} placeholder="Account / meter number" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Bill month</span><input value={month} onChange={e=>setMonth(e.target.value)} type="month" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Meter type (যদি প্রযোজ্য হয়)</span><select value={meter} onChange={e=>setMeter(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3 bg-white"><option value="">Meter type — যদি প্রযোজ্য হয়</option><option value="Prepaid">Prepaid</option><option value="Postpaid">Postpaid</option></select></label>
     <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-    <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} pay(sel,+amt,acc)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
+    <div><label className="text-sm font-semibold text-gray-600">যে নম্বরে confirmation SMS যাবে</label><div className="flex gap-2 mt-1 items-center"><input value={sms} onChange={e=>setSms(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={setSms} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div></div>
+    <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} let smsNumber=''; if(sms.trim()){ const v = validateTargetNumber(sms); if(!v.ok){ say('Confirmation SMS নম্বরটি সঠিক নয় — ' + v.error); return } smsNumber = v.number } pay(sel,+amt,acc,{ month, meterType: meter, smsNumber })}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
   return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=><button key={b.id} onClick={()=>setSel(b.title)} className="w-full bg-white rounded-2xl shadow-sm border p-4 text-left"><div className="font-bold">{b.title}</div><div className="text-sm text-gray-500">{b.op} • Pay from main balance</div></button>)}</div></div>
 }
 function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:PayMethodItem)=>void; methods:PayMethodItem[]}){
@@ -713,6 +817,7 @@ function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem
           <div className="flex justify-between gap-3"><span className="text-gray-500">Sender number</span><b>{sender}</b></div>
         </div>
         <p className="text-sm text-gray-500 mt-4 leading-relaxed">আমাদের টিম যাচাই করার পর আপনার main balance-এ টাকা যোগ হয়ে যাবে। ততক্ষণ request টি <b>History</b>-তে <b>Pending</b> অবস্থায় দেখতে পারবেন।</p>
+        <p className="text-sm font-semibold text-gray-600 mt-3 leading-relaxed">যাচাই শেষ হলেই balance যোগ হয়ে যাবে — সাধারণত কিছুক্ষণের মধ্যেই হয়।</p>
       </div>
       <div className="p-4"><button onClick={goHome} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Home-এ ফিরুন</button></div>
     </div>
@@ -784,23 +889,53 @@ function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem
     }} className="w-full bg-white text-[#222] font-extrabold tracking-wide py-4 text-[16px] shadow-[0_-2px_10px_rgba(0,0,0,0.12)]">Submit Request</button>
   </div>
 }
-function ShopPage({shop, setShop, tally, setTally, say, userName, userPhone}:{shop:string; setShop:(s:string)=>void; tally:any[]; setTally:(t:any[])=>void; say:(m:string)=>void; userName:string; userPhone:string}){
-  const [name,setName]=useState(shop); const [c,setC]=useState(''); const [amt,setAmt]=useState(''); const [note,setNote]=useState('')
-  const total = tally.reduce((s:number,t:any)=>s+t.amount,0)
+function ShopPage({shop, setShop, tally, onAddTally, onEditTally, onDeleteTally, say, userName, userPhone}:{shop:string; setShop:(s:string)=>void; tally:TallyEntry[]; onAddTally:(d:Omit<TallyEntry,'id'|'at'>)=>void; onEditTally:(id:string, patch:Partial<TallyEntry>)=>void; onDeleteTally:(id:string)=>void; say:(m:string)=>void; userName:string; userPhone:string}){
+  const [name,setName]=useState(shop); const [c,setC]=useState(''); const [cp,setCp]=useState(''); const [amt,setAmt]=useState(''); const [note,setNote]=useState('')
+  const [editId,setEditId]=useState(''); const [editKind,setEditKind]=useState<'Due'|'Payment'>('Due'); const [delId,setDelId]=useState('')
+  const total = tally.reduce((s,t)=> s + (t.kind==='Due' ? t.amount : -t.amount), 0)
   const headTitle = shop || userName || userPhone
+  // Per-customer totals: how much each customer still owes overall.
+  const byCustomer = useMemo(()=>{
+    const m = new Map<string, { due:number; paid:number }>()
+    for(const t of tally){ const cur = m.get(t.name) ?? { due:0, paid:0 }; if(t.kind==='Due') cur.due += t.amount; else cur.paid += t.amount; m.set(t.name, cur) }
+    return Array.from(m.entries()).map(([n,v])=>({ name:n, ...v, remaining: v.due - v.paid }))
+  },[tally])
+  const resetForm = ()=>{ setC(''); setCp(''); setAmt(''); setNote(''); setEditId(''); setEditKind('Due') }
+  const startEdit = (t:TallyEntry)=>{ setEditId(t.id); setC(t.name); setCp(t.phone ?? ''); setAmt(String(t.amount)); setNote(t.note ?? ''); setEditKind(t.kind) }
+  const addEntry = (kind:'Due'|'Payment')=>{
+    if(!c.trim()){ say('Customer-এর নাম দিন'); return }
+    if(!amt || +amt<=0){ say('Amount দিন'); return }
+    onAddTally({ name: c.trim(), phone: cp.trim() || undefined, amount: +amt, kind, note: note.trim() || undefined })
+    resetForm(); say(kind==='Due' ? 'Due entry যোগ হয়েছে' : 'Payment সেভ হয়েছে')
+  }
+  const saveEdit = ()=>{
+    if(!editId) return
+    if(!c.trim()){ say('Customer-এর নাম দিন'); return }
+    if(!amt || +amt<=0){ say('Amount দিন'); return }
+    onEditTally(editId, { name: c.trim(), phone: cp.trim() || undefined, amount: +amt, kind: editKind, note: note.trim() || undefined })
+    resetForm(); say('Entry update হয়েছে')
+  }
   return <div><div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm"><Logo size={40}/><div><div className="text-[#2f80ed] font-semibold">{headTitle}</div>{headTitle!==userPhone && <div className="text-sm">{userPhone}</div>}</div></div>
     {!shop ? <div className="p-4"><label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.cart}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Shop/Establishment Name" className="flex-1 min-w-0"/></label>
-    <button onClick={()=>{ if(!name.trim()){say('Enter shop name'); return} setShop(name.trim())}} className="block mx-auto mt-5 bg-white shadow rounded-xl px-16 py-3.5 font-bold" style={{color:G}}>Confirm</button></div>
-    : <div className="p-3 space-y-3"><div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold text-lg">{shop}</div><div className="text-sm text-gray-500">Tally / Khata • Total due: <b className={total>=0?'text-red-500':'text-green-600'}>৳{total}</b></div>
+    <button onClick={()=>{ if(!name.trim()){say('দোকানের নাম দিন'); return} setShop(name.trim())}} className="block mx-auto mt-5 bg-white shadow rounded-xl px-16 py-3.5 font-bold" style={{color:G}}>Confirm</button></div>
+    : <div className="p-3 space-y-3"><div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold text-lg">{shop}</div><div className="text-sm text-gray-500">Tally / Khata • মোট বাকি: <b className={total>0?'text-red-500':'text-green-600'}>৳{total}</b></div>
       <div className="grid grid-cols-2 gap-2 mt-3"><input value={c} onChange={e=>setC(e.target.value)} placeholder="Customer name" className="border border-gray-300 rounded-lg px-3 py-2.5 min-w-0"/><input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount ৳" inputMode="numeric" className="border border-gray-300 rounded-lg px-3 py-2.5 min-w-0"/></div>
+      <input value={cp} onChange={e=>setCp(e.target.value)} placeholder="Customer phone (যদি থাকে)" inputMode="tel" className="border border-gray-300 rounded-lg px-3 py-2.5 w-full mt-2"/>
       <input value={note} onChange={e=>setNote(e.target.value)} placeholder="Note (optional)" className="border border-gray-300 rounded-lg px-3 py-2.5 w-full mt-2"/>
-      <div className="flex gap-2 mt-3"><button onClick={()=>{ if(!c||!amt) return; setTally([{id:Date.now(),name:c,amount:+amt,note},...tally]); setC(''); setAmt(''); setNote(''); say('Entry added')}} style={{background:G}} className="flex-1 text-white font-bold rounded-lg py-2.5">+ Due Entry</button><button onClick={()=>{ if(!c||!amt) return; setTally([{id:Date.now(),name:c,amount:-+amt,note:note||'Payment'},...tally]); setC(''); setAmt(''); setNote(''); say('Payment recorded')}} className="flex-1 bg-[#0e9f8a] text-white font-bold rounded-lg py-2.5">Payment</button></div>
+      {editId
+        ? <><div className="grid grid-cols-2 gap-2 mt-3">{(['Due','Payment'] as const).map(k=><button key={k} onClick={()=>setEditKind(k)} className={`rounded-lg py-2.5 font-bold border ${editKind===k?'text-white border-transparent':'border-gray-300 text-gray-600'}`} style={editKind===k?{background: k==='Due'?G:'#0e9f8a'}:{}}>{k}</button>)}</div>
+          <div className="flex gap-2 mt-3"><button onClick={saveEdit} style={{background:G}} className="flex-1 text-white font-bold rounded-lg py-2.5">Save</button><button onClick={resetForm} className="flex-1 border border-gray-300 font-bold rounded-lg py-2.5 text-gray-600">বাতিল</button></div></>
+        : <div className="flex gap-2 mt-3"><button onClick={()=>addEntry('Due')} style={{background:G}} className="flex-1 text-white font-bold rounded-lg py-2.5">+ Due Entry</button><button onClick={()=>addEntry('Payment')} className="flex-1 bg-[#0e9f8a] text-white font-bold rounded-lg py-2.5">Payment</button></div>}
       <button onClick={()=>setShop('')} className="text-xs text-gray-400 underline mt-2">Change shop name</button></div>
-      {!tally.length && <p className="text-center text-gray-400 py-8">No item</p>}
-      <div className="bg-white rounded-2xl divide-y">{tally.map((t:any)=><div key={t.id} className="px-4 py-3 flex justify-between"><div><div className="font-semibold">{t.name}</div><div className="text-xs text-gray-400">{t.note}</div></div><div className={`font-bold ${t.amount>0?'text-red-500':'text-green-600'}`}>{t.amount>0?'+':''}৳{t.amount}</div></div>)}</div></div>}
+      {byCustomer.length>0 && <div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold mb-2">Customer হিসাব</div><div className="space-y-2">{byCustomer.map(cu=><div key={cu.name} className="flex justify-between gap-3 text-sm"><div className="min-w-0"><div className="font-semibold truncate">{cu.name}</div><div className="text-xs text-gray-400">Due ৳{cu.due} • Paid ৳{cu.paid}</div></div><div className={`font-bold shrink-0 ${cu.remaining>0?'text-red-500':'text-green-600'}`}>বাকি ৳{cu.remaining}</div></div>)}</div></div>}
+      {!tally.length && <p className="text-center text-gray-400 py-8">কিছু নেই</p>}
+      <div className="bg-white rounded-2xl divide-y">{tally.map(t=><div key={t.id} className="px-4 py-3"><div className="flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{t.name}</div><div className="text-xs text-gray-400">{t.kind}{t.note?` • ${t.note}`:''}{t.phone?` • ${t.phone}`:''}</div></div><div className={`font-bold shrink-0 ${t.kind==='Due'?'text-red-500':'text-green-600'}`}>{t.kind==='Due'?'+':'−'}৳{t.amount}</div></div>
+        <div className="flex gap-4 mt-1.5 text-[13px] font-bold">{delId===t.id
+          ? <><span className="text-red-500">মুছে ফেলবেন?</span><button onClick={()=>{ onDeleteTally(t.id); setDelId(''); say('Entry মুছে ফেলা হয়েছে') }} className="text-red-600 underline">হ্যাঁ, মুছুন</button><button onClick={()=>setDelId('')} className="text-gray-500 underline">না</button></>
+          : <><button onClick={()=>startEdit(t)} style={{color:G}} className="underline">Edit</button><button onClick={()=>setDelId(t.id)} className="text-red-500 underline">Delete</button></>}</div></div>)}</div></div>}
   </div>
 }
-function HistoryPage({hist, back}:{hist:Hist[]; back:()=>void}){
+function HistoryPage({hist, back, onRepeat}:{hist:Hist[]; back:()=>void; onRepeat:(h:Hist)=>void}){
   const [typeF,setTypeF]=useState('All'); const [statusF,setStatusF]=useState('All')
   const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
   const statusChips=['All','Pending','Success','Rejected']
@@ -812,7 +947,7 @@ function HistoryPage({hist, back}:{hist:Hist[]; back:()=>void}){
   return <div><Head title="History" back={back}/>
     <div className="flex gap-1.5 px-3 pt-3 overflow-x-auto no-scrollbar">{typeChips.map(([l])=><button key={l} onClick={()=>setTypeF(l)} className={chipCls(typeF===l)}>{l}</button>)}</div>
     <div className="flex gap-1.5 px-3 pt-2 pb-3 overflow-x-auto no-scrollbar">{statusChips.map(s=><button key={s} onClick={()=>setStatusF(s)} className={chipCls(statusF===s)}>{s}</button>)}</div>
-    <HistList hist={shown}/>
+    <HistList hist={shown} onRepeat={onRepeat}/>
   </div>
 }
 function NoticePage({notices, back}:{notices:NoticeT[]; back:()=>void}){
@@ -837,8 +972,8 @@ function tgLink(raw:string): string {
   const name = v.replace(/^@+/,'').replace(/^t\.me\//i,'')
   return name ? `https://t.me/${name}` : ''
 }
-/** Facebook / YouTube: use the stored URL as-is; add https:// when the admin
- *  pasted a bare domain. */
+/** Facebook / YouTube: use the stored URL as-is; add https:// when a bare
+ *  domain was pasted. */
 function webLink(raw:string): string {
   const v = raw.trim()
   if(!v) return ''
@@ -869,29 +1004,37 @@ function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportC
           : <div key={r.label} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 text-left opacity-55"><span className="w-[52px] h-[52px] rounded-full bg-gray-300 flex items-center justify-center text-white text-xl font-bold shrink-0">{r.icon}</span><span className="text-[19px] text-gray-500">{r.label}</span><span className="ml-auto text-sm font-semibold text-gray-400 shrink-0">শীঘ্রই আসছে</span></div>)}</div>}
     <button onClick={back} className="mt-6 text-gray-500 underline">Back</button></div></div>
 }
-function SearchPage({query, setQuery, hist, go, back, offers: allOffers}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; go:(r:string)=>void; back:()=>void; offers:Offer[]}){
-  const offers = allOffers.filter(o=>(o.title+o.op+o.kind).toLowerCase().includes(query.toLowerCase()))
-  const hs = hist.filter(h=>(h.title+h.detail).toLowerCase().includes(query.toLowerCase()))
-  const empty = query.trim() && !offers.length && !hs.length
+function SearchPage({query, setQuery, hist, buyOffer, back, offers: allOffers}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; buyOffer:(o:Offer)=>void; back:()=>void; offers:Offer[]}){
+  const needle = query.trim().toLowerCase()
+  const offers = allOffers.filter(o=>`${o.title} ${o.op} ${o.kind} ${o.validity} ${o.price} ${o.category ?? ''}`.toLowerCase().includes(needle))
+  const hs = hist.filter(h=>(h.title+h.detail).toLowerCase().includes(needle))
+  const empty = needle && !offers.length && !hs.length
   return <div><div style={{background:G}} className="p-3 sticky top-0 z-20"><div className="bg-white rounded-xl flex items-center px-4 py-3 gap-2"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search" className="flex-1 min-w-0 text-[17px]"/><I d={P.search} size={28}/></div></div>
-    <button onClick={back} className="m-3 text-sm text-gray-500 underline">← Back</button>
-    {(!query.trim()) && <p className="text-center text-gray-400 pt-16 text-xl">Type to search offers & history</p>}
-    {empty && <p className="text-center pt-24 text-[32px]">No items to display</p>}
-    {!!query.trim() && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>go(o.kind==='Drive'?'drive':'offers')} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{o.price} • {o.validity}</div></button>)}</div>}
-    {!!query.trim() && hs.length>0 && <div className="mt-3"><HistList hist={hs}/></div>}
+    <button onClick={back} className="m-3 text-sm text-gray-500 underline">← পেছনে</button>
+    {(!needle) && <p className="text-center text-gray-400 pt-16 text-xl">Offer ও history খুঁজতে লিখুন</p>}
+    {empty && <p className="text-center pt-24 text-[32px]">কিছু পাওয়া যায়নি</p>}
+    {!!needle && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>buyOffer(o)} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{o.price} • {o.validity}{o.category?` • ${o.category}`:''}</div></button>)}</div>}
+    {!!needle && hs.length>0 && <div className="mt-3"><HistList hist={hs}/></div>}
   </div>
 }
-function AddUser({back, add}:{back:()=>void; add:(u:UserT)=>void}){
-  const [n,setN]=useState(''); const [m,setM]=useState('')
-  return <div><Head title="Add user" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><input value={n} onChange={e=>setN(e.target.value)} placeholder="User name" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={()=>{ if(n&&m) add({name:n,mobile:m})}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Save User</button></div></div>
+function AddUser({back, add, exists}:{back:()=>void; add:(u:UserT)=>void; exists:(normalized:string)=>boolean}){
+  const [n,setN]=useState(''); const [m,setM]=useState(''); const [err,setErr]=useState('')
+  const save = ()=>{
+    if(!n.trim()){ setErr('নাম দিন'); return }
+    const num = normalizeMobile(m)
+    if(!/^01[3-9]\d{8}$/.test(num)){ setErr('সঠিক বাংলাদেশি মোবাইল নম্বর দিন।'); return }
+    if(exists(num)){ setErr('এই নম্বরটি আগেই saved contacts-এ আছে।'); return }
+    add({ name: n.trim(), mobile: num })
+  }
+  return <div><Head title="Add user" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><input value={n} onChange={e=>setN(e.target.value)} placeholder="User name" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>{!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}<button onClick={save} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Save User</button></div></div>
 }
-function MyUser({back, users}:{back:()=>void; users:UserT[]}){ return <div><Head title="My user" back={back}/>{!users.length && <p className="text-center text-gray-400 py-14">No items to display</p>}<div className="p-3 space-y-2">{users.map((u,i)=><div key={i} className="bg-white rounded-xl p-4 shadow-sm"><b>{u.name}</b><div className="text-sm text-gray-500">{u.mobile}</div></div>)}</div></div> }
-function SuccessPage({go}:{go:(r:string,t?:string)=>void}){ return <div className="flex flex-col items-center pt-24 px-6 text-center"><span className="w-20 h-20 rounded-full flex items-center justify-center" style={{background:'#e8f9ec'}}><I d={P.check} size={44} color={G}/></span><h1 className="text-2xl font-extrabold mt-4">Request Sent!</h1><p className="text-gray-500 mt-1">Your request is now <b className="text-orange-500">Pending</b>. You will see it as <b className="text-green-600">Success</b> in History once it is processed.</p><button onClick={()=>go('home','home')} style={{background:G}} className="text-white font-bold rounded-full px-10 py-3 mt-6">Go Home</button><button onClick={()=>go('history')} className="mt-3 text-[#2f80ed] font-semibold">View History</button></div> }
+function MyUser({back, users, pick}:{back:()=>void; users:UserT[]; pick:(u:UserT)=>void}){ return <div><Head title="My user" back={back}/>{!users.length && <p className="text-center text-gray-400 py-14">No items to display</p>}<div className="p-3 space-y-2">{users.map((u,i)=><button key={i} onClick={()=>pick(u)} className="w-full text-left bg-white rounded-xl p-4 shadow-sm"><b>{u.name}</b><div className="text-sm text-gray-500">{u.mobile}</div><div className="text-[13px] font-bold mt-1" style={{color:G}}>Recharge করতে tap করুন</div></button>)}</div></div> }
+function SuccessPage({go}:{go:(r:string,t?:string)=>void}){ return <div className="flex flex-col items-center pt-24 px-6 text-center"><span className="w-20 h-20 rounded-full flex items-center justify-center" style={{background:'#e8f9ec'}}><I d={P.check} size={44} color={G}/></span><h1 className="text-2xl font-extrabold mt-4">Request পাঠানো হয়েছে!</h1><p className="text-gray-500 mt-1">আপনার request টি এখন <b className="text-orange-500">Pending</b> আছে। সম্পন্ন হলে History-তে <b className="text-green-600">Success</b> দেখতে পারবেন।</p><button onClick={()=>go('home','home')} style={{background:G}} className="text-white font-bold rounded-full px-10 py-3 mt-6">Home-এ যান</button><button onClick={()=>go('history')} className="mt-3 text-[#2f80ed] font-semibold">History দেখুন</button></div> }
 function TransferPage({back, bal, done}:{back:()=>void; bal:Bal; done:(amt:number,from:string)=>void}){
   const [amt,setAmt]=useState(''); const [from,setFrom]=useState('main')
   return <div><Head title="Transfer" back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3"><p className="text-sm text-gray-500">Main: ৳{availMain(bal)} • Drive: ৳{availDrive(bal)}</p>
   <div className="grid grid-cols-2 gap-2">{[['main','Main → Drive'],['drive','Drive → Main']].map(([v,l])=><button key={v} onClick={()=>setFrom(v)} className={`rounded-xl py-3 font-semibold border ${from===v?'text-white border-transparent':'border-gray-300'}`} style={from===v?{background:G}:{}}>{l}</button>)}</div>
-  <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+  <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="টাকার পরিমাণ (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
   <button onClick={()=>{ if(amt&&+amt>0) done(+amt,from)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Transfer</button></div></div>
 }
 const PRIVACY_POLICY_BN: string[] = [
@@ -917,7 +1060,7 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
   const [confirmLogout,setConfirmLogout]=useState(false)
   const [complainBusy,setComplainBusy]=useState(false); const [complainDone,setComplainDone]=useState(false)
   const referCode = `DREAMS${phone.replace(/\D/g,'').slice(-6)}`
-  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'Share DreamsTelecom with friends.','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Notification':'See the Notice page for the latest announcement.','Change Pin':'Change your 4-digit transaction PIN.','Change Password':'Forgot your password or PIN? Please contact the helpline — your access will be reset after verification.'}
+  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'বন্ধুদের সাথে DreamsTelecom share করুন।','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'আপনার দোকানের tally হিসাব Tally tab-এ দেখা যাবে।','Live recharge':'Live recharge হলো Recharge tab — operator বেছে topup request পাঠান। সম্পন্ন না হওয়া পর্যন্ত request টি Pending থাকে।','Notification':'সর্বশেষ ঘোষণা দেখতে Notice page-এ যান।','Change Pin':'আপনার 4-digit transaction PIN বদলান।','Change Password':'পাসওয়ার্ড বা PIN ভুলে গেছেন? Helpline-এ যোগাযোগ করুন — যাচাইয়ের পর আপনার access reset করে দেওয়া হবে।'}
   const submitComplain = async ()=>{
     if(complainBusy) return
     const text = v.trim()
@@ -935,14 +1078,14 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
   }
   const savePin = async ()=>{
     if(busy) return
-    if(!/^\d{4}$/.test(curPin)){ say('Enter your current 4-digit PIN'); return }
-    if(!/^\d{4}$/.test(newPin)){ say('New PIN must be exactly 4 digits'); return }
+    if(!/^\d{4}$/.test(curPin)){ say('আপনার বর্তমান 4-digit PIN দিন'); return }
+    if(!/^\d{4}$/.test(newPin)){ say('নতুন PIN ঠিক 4 digit হতে হবে'); return }
     setBusy(true)
     try{
       const ok = await verifyPinFn(curPin)
-      if(!ok){ say('Wrong PIN'); setBusy(false); return }
-      await setPinFn(newPin); say('PIN changed successfully'); setCurPin(''); setNewPin('')
-    }catch(e){ console.error(e); say('Could not change PIN. Please try again.') }
+      if(!ok){ say('ভুল PIN'); setBusy(false); return }
+      await setPinFn(newPin); say('PIN বদলানো হয়েছে'); setCurPin(''); setNewPin('')
+    }catch(e){ console.error(e); say('PIN বদলানো যায়নি — আবার চেষ্টা করুন।') }
     setBusy(false)
   }
   return <div><Head title={title||'Details'} back={back}/><div className="m-3 bg-white rounded-2xl shadow-sm p-5 space-y-4">
@@ -955,10 +1098,10 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
       : title==='Logout'
       ? <p className="text-gray-700 leading-relaxed">Logout করবেন?</p>
       : <p className="text-gray-700 leading-relaxed">{info[title]||''}</p>}
-    {title==='Change Pin' && <><input value={curPin} onChange={e=>setCurPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="Current PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={newPin} onChange={e=>setNewPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="New PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={savePin} disabled={busy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{busy?'Saving…':'Save'}</button></>}
+    {title==='Change Pin' && <><input value={curPin} onChange={e=>setCurPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="বর্তমান PIN (4 digit)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={newPin} onChange={e=>setNewPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="নতুন PIN (4 digit)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={savePin} disabled={busy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{busy?'সেভ হচ্ছে…':'সেভ করুন'}</button></>}
     {title==='Complain' && (complainDone
       ? <div className="text-center space-y-2 py-2"><span className="inline-flex w-14 h-14 rounded-full items-center justify-center" style={{background:'#e8f9ec'}}><I d={P.check} size={30} color={G}/></span><p className="font-bold text-gray-700">অভিযোগ পৌঁছেছে</p><p className="text-sm text-gray-500">ধন্যবাদ — আমাদের টিম আপনার অভিযোগটি দেখবে।</p></div>
-      : <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="আপনার অভিযোগ লিখুন…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>void submitComplain()} disabled={complainBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{complainBusy?'পাঠানো হচ্ছে…':'Submit'}</button></>)}
+      : <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="আপনার অভিযোগ লিখুন…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>void submitComplain()} disabled={complainBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{complainBusy?'পাঠানো হচ্ছে…':'পাঠান'}</button></>)}
     {title==='Logout' && (confirmLogout
       ? <div className="flex gap-2"><button onClick={logout} className="flex-1 bg-red-500 text-white font-bold rounded-xl py-3">হ্যাঁ, Logout করুন</button><button onClick={()=>setConfirmLogout(false)} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">থাক</button></div>
       : <button onClick={()=>setConfirmLogout(true)} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>)}

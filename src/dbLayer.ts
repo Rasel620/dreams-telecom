@@ -1,12 +1,16 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // DreamsTelecom data-access layer (USER APP) — Firebase scaffolding.
 //
-// DATA MODEL (identical in the user app and the Dreams Desk app —
+// DATA MODEL (identical in the user app and the staff app —
 // both projects MUST keep this in sync):
 //
 //   Firestore collections:
 //     users/{phone}        doc id = mobile number.
-//                          Fields: name, mobile, main, drive, holdMain, holdDrive, uid, pinHash, disabled, mustChangePin.
+//                          Fields: name, mobile, main, drive, holdMain, holdDrive, uid, pinHash, disabled, mustChangePin, shopName.
+//     users/{phone}/tally/{id}
+//                          The user's own shop tally / khata entries:
+//                          { name, phone?, amount, kind: 'Due'|'Payment',
+//                            note?, at }. Owner-only CRUD.
 //                          holdMain / holdDrive = amounts held by Pending
 //                          spending requests; spendable = main − holdMain
 //                          (resp. drive − holdDrive). Missing hold = 0.
@@ -19,14 +23,14 @@
 //     requests/{id}        doc id = String(req.id) (the Date.now() number the
 //                          app already generates). All Req fields stored as-is.
 //     notices/{id}         doc id = String(notice.id). Fields: title, text, date.
-//     adjustments/{id}     doc id = String(adj.id). Written by the Dreams Desk
+//     adjustments/{id}     doc id = String(adj.id). Written by the staff app
 //                          app only; the user app never touches this collection.
 //     config/support       Helpline contacts { call, whatsapp, telegram,
-//                          facebook, youtube } — written by Dreams Desk
+//                          facebook, youtube } — written by staff
 //                          (Settings tab), read by the Helpline page.
 //     complaints/{id}      User complaints from the drawer Complain page:
 //                          { userPhone, name, text, at, status }. Users
-//                          create only their own; the admin reads/resolves.
+//                          create only their own; staff read/resolve them.
 //
 //   localStorage fallback keys (unchanged from the current app):
 //     dt_users, dt_balances (Record<phone,{main,drive}>), dt_balance (legacy),
@@ -41,7 +45,7 @@
 // and writes via createRequest / setBalance / registerUser. In fallback mode
 // Local fallback mirrors Firestore behaviour using localStorage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, runTransaction, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, type User } from 'firebase/auth'
 import { auth, db, isFirebaseReady } from './firebase'
 import { OPERATOR_LOGOS } from './operatorLogos'
@@ -50,10 +54,10 @@ export type { User }
 
 export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 export type NoticeT = { id: number; title: string; text: string; date: string }
 export type UserT = { name: string; mobile: string }
-export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; lastLogin?: { at: string; deviceId: string } }
+export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; shopName?: string; lastLogin?: { at: string; deviceId: string } }
 
 /** Bangla message shown when a spending request exceeds the available
  *  (un-held) balance. The transaction aborts with this exact message. */
@@ -100,15 +104,15 @@ export async function registerUser(mobile: string, name = 'User'): Promise<void>
 export function friendlyAuthError(e: unknown): string {
   const code = (e as { code?: string })?.code ?? ''
   const msg = (e as { message?: string })?.message ?? ''
-  if (code.includes('email-already-in-use') || msg.includes('email-already-in-use')) return 'This number already has an account \u2014 please log in.'
-  if (code.includes('weak-password')) return 'Password is too weak \u2014 use at least 6 characters.'
-  if (code.includes('invalid-email')) return 'Invalid mobile number.'
-  if (code.includes('network-request-failed')) return 'Network error \u2014 please check your connection and try again.'
-  return msg || 'Something went wrong. Please try again.'
+  if (code.includes('email-already-in-use') || msg.includes('email-already-in-use')) return 'এই নম্বর দিয়ে আগেই একটি account খোলা হয়েছে — Login করুন।'
+  if (code.includes('weak-password')) return 'পাসওয়ার্ডটি দুর্বল — কমপক্ষে 6 অক্ষরের পাসওয়ার্ড দিন।'
+  if (code.includes('invalid-email')) return 'মোবাইল নম্বরটি সঠিক নয়।'
+  if (code.includes('network-request-failed')) return 'নেটওয়ার্কে সমস্যা — connection যাচাই করে আবার চেষ্টা করুন।'
+  return 'কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করুন।'
 }
 
 export async function signUpUser(phone: string, name: string, password: string, pin: string): Promise<User> {
-  if (!isFirebaseReady || !auth || !db) throw new Error('Secure sign-in is not available right now.')
+  if (!isFirebaseReady || !auth || !db) throw new Error('নিরাপদ sign-in এখন চালু নেই।')
   let cred
   try {
     cred = await createUserWithEmailAndPassword(auth, syntheticEmail(phone), password)
@@ -135,8 +139,9 @@ export async function signUpUser(phone: string, name: string, password: string, 
   return cred.user
 }
 
+const LEGACY_ACCOUNT_MSG = 'এই account টি নতুন নিরাপদ login চালু হওয়ার আগে তৈরি হয়েছিল। একই নম্বর দিয়ে আবার Sign Up করলেই account টি সুরক্ষিত হয়ে যাবে।'
 export async function signInUser(phone: string, password: string): Promise<User> {
-  if (!isFirebaseReady || !auth) throw new Error('Secure sign-in is not available right now.')
+  if (!isFirebaseReady || !auth) throw new Error('নিরাপদ sign-in এখন চালু নেই।')
   try {
     const cred = await signInWithEmailAndPassword(auth, syntheticEmail(phone), password)
     return cred.user
@@ -144,12 +149,12 @@ export async function signInUser(phone: string, password: string): Promise<User>
     try {
       const docSnap = await getUserDoc(phone)
       if (docSnap && !docSnap.uid) {
-        throw new Error('This account was created before the new secure login. Please register again with the same number to secure your account.')
+        throw new Error(LEGACY_ACCOUNT_MSG)
       }
     } catch (inner) {
-      if (inner instanceof Error && inner.message.includes('created before the new secure login')) throw inner
+      if (inner instanceof Error && inner.message === LEGACY_ACCOUNT_MSG) throw inner
     }
-    throw new Error('Wrong mobile number or password.')
+    throw new Error('মোবাইল নম্বর বা পাসওয়ার্ড ভুল হয়েছে।')
   }
 }
 
@@ -188,6 +193,17 @@ export async function setPin(phone: string, pin: string): Promise<void> {
   const pinHash = await sha256(pin)
   if (isFirebaseReady && db) { await updateDoc(doc(db, 'users', phone), { pinHash, mustChangePin: false }); return }
   const pins = load<Record<string, string>>('dt_pins', {}); pins[phone] = pinHash; save('dt_pins', pins)
+}
+
+/** Persists the user's shop name on their profile doc (field `shopName`,
+ *  one of the self-writable fields in the rules). Fallback mode keeps the
+ *  name in the app's localStorage cache only, exactly as before. */
+export async function setShopName(phone: string, name: string): Promise<void> {
+  if (isFirebaseReady && db) {
+    const ref = doc(db, 'users', phone)
+    try { await updateDoc(ref, { shopName: name }) }
+    catch { await setDoc(ref, { shopName: name }, { merge: true }) }
+  }
 }
 
 export async function ensureUserProfile(phone: string, uid: string): Promise<UserDoc> {
@@ -234,6 +250,7 @@ function toUserDoc(data: Record<string, unknown> | undefined): UserDoc | null {
     pinHash: data.pinHash as string | undefined,
     disabled: data.disabled as boolean | undefined,
     mustChangePin: data.mustChangePin as boolean | undefined,
+    shopName: (data.shopName as string) || undefined,
     lastLogin: data.lastLogin as { at: string; deviceId: string } | undefined,
   }
 }
@@ -417,23 +434,117 @@ export function subscribeNotices(cb: (notices: NoticeT[]) => void, onErr: (e: Er
 // The drawer "Complain" page writes here: complaints/{id} with
 // { userPhone, name, text, at, status: "Open" }. Users can only CREATE a
 // complaint for themselves (enforced by the Firestore rules); reading and
-// resolving them is admin-only (Dreams Desk → Requests → Complaints).
+// resolving them is staff-only.
 export type Complaint = { id: number; userPhone: string; name: string; text: string; at: number; status: 'Open' | 'Done' }
 
 export async function createComplaint(c: { userPhone: string; name: string; text: string }): Promise<void> {
   const docData: Complaint = { id: Date.now(), userPhone: c.userPhone, name: c.name, text: c.text, at: Date.now(), status: 'Open' }
   if (isFirebaseReady && db) {
     // `at` is a server timestamp in Firestore; the numeric id (Date.now())
-    // doubles as the creation order the admin inbox sorts by.
+    // doubles as the creation order the staff inbox sorts by.
     await setDoc(doc(db, 'complaints', String(docData.id)), { userPhone: docData.userPhone, name: docData.name, text: docData.text, at: serverTimestamp(), status: docData.status })
     return
   }
   save('dt_complaints', [docData, ...load<Complaint[]>('dt_complaints', [])])
 }
 
+// ── Shop tally / khata ──────────────────────────────────────────────────────
+// The Shop / Tally page's customer ledger lives in Firestore at
+// users/{phone}/tally/{entryId}: { name, phone?, amount, kind, note?, at }.
+// `amount` is always a positive magnitude; `kind` says whether it is money
+// the customer owes ('Due') or money they paid back ('Payment'). The rules
+// give the owner full CRUD over their own subcollection.
+// localStorage ('dt_tally') remains as the instant cache and as the
+// fallback-mode store; entries written by older app versions have no
+// `kind` — their sign carried the meaning (due +, payment −) and
+// normalizeTallyEntries converts them.
+export type TallyEntry = { id: string; name: string; phone?: string; amount: number; kind: 'Due' | 'Payment'; note?: string; at: number }
+
+export function normalizeTallyEntries(raw: unknown): TallyEntry[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((e) => {
+    const r = (e ?? {}) as Record<string, unknown>
+    const signed = typeof r.amount === 'number' ? r.amount : 0
+    const kind: 'Due' | 'Payment' = r.kind === 'Payment' || r.kind === 'Due' ? r.kind : (signed < 0 ? 'Payment' : 'Due')
+    const idNum = typeof r.id === 'number' ? r.id : undefined
+    return {
+      id: r.id != null ? String(r.id) : String(Date.now()),
+      name: typeof r.name === 'string' ? r.name : '',
+      phone: typeof r.phone === 'string' && r.phone ? r.phone : undefined,
+      amount: Math.abs(signed),
+      kind,
+      note: typeof r.note === 'string' && r.note ? r.note : undefined,
+      at: typeof r.at === 'number' ? r.at : (idNum ?? Date.now()),
+    }
+  }).sort((a, b) => b.at - a.at)
+}
+
+function tallyDocData(e: TallyEntry): Record<string, unknown> {
+  const d: Record<string, unknown> = { name: e.name, amount: e.amount, kind: e.kind, at: e.at }
+  if (e.phone) d.phone = e.phone
+  if (e.note) d.note = e.note
+  return d
+}
+
+function lsTallySave(list: TallyEntry[]): void { save('dt_tally', list) }
+
+export function subscribeTally(phone: string, cb: (entries: TallyEntry[]) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    return onSnapshot(collection(db, 'users', phone, 'tally'),
+      snap => cb(snap.docs.map(d => normalizeTallyEntries([{ id: d.id, ...(d.data() as Record<string, unknown>) }])[0]).sort((a, b) => b.at - a.at)),
+      err => onErr(err))
+  }
+  cb(normalizeTallyEntries(load('dt_tally', [])))
+  return () => {}
+}
+
+export async function addTallyEntry(phone: string, entry: TallyEntry): Promise<void> {
+  if (isFirebaseReady && db) { await setDoc(doc(db, 'users', phone, 'tally', entry.id), tallyDocData(entry)); return }
+  lsTallySave([entry, ...normalizeTallyEntries(load('dt_tally', []))])
+}
+
+export async function updateTallyEntry(phone: string, id: string, patch: Partial<TallyEntry>): Promise<void> {
+  if (isFirebaseReady && db) {
+    const data: Record<string, unknown> = {}
+    if (patch.name !== undefined) data.name = patch.name
+    if (patch.phone !== undefined) data.phone = patch.phone
+    if (patch.amount !== undefined) data.amount = patch.amount
+    if (patch.kind !== undefined) data.kind = patch.kind
+    if (patch.note !== undefined) data.note = patch.note
+    if (Object.keys(data).length) await updateDoc(doc(db, 'users', phone, 'tally', id), data)
+    return
+  }
+  lsTallySave(normalizeTallyEntries(load('dt_tally', [])).map(t => t.id === id ? { ...t, ...patch } : t))
+}
+
+export async function deleteTallyEntry(phone: string, id: string): Promise<void> {
+  if (isFirebaseReady && db) { await deleteDoc(doc(db, 'users', phone, 'tally', id)); return }
+  lsTallySave(normalizeTallyEntries(load('dt_tally', [])).filter(t => t.id !== id))
+}
+
+/** One-time migration: copies any pre-sync localStorage tally entries
+ *  (the ones with no `kind` field) into the Firestore subcollection, but
+ *  ONLY when that subcollection is still empty, and marks itself done in
+ *  localStorage so it never runs twice for the same account. The local
+ *  copy stays in place as the cache. No-op in fallback mode. */
+export async function migrateLegacyTally(phone: string): Promise<void> {
+  if (!isFirebaseReady || !db) return
+  const flagKey = 'dt_tally_migrated'
+  try { if (localStorage.getItem(flagKey) === phone) return } catch { return }
+  try {
+    const snap = await getDocs(collection(db, 'users', phone, 'tally'))
+    if (snap.empty) {
+      const raw = load<Record<string, unknown>[]>('dt_tally', [])
+      const legacy = normalizeTallyEntries(raw.filter(e => !('kind' in (e ?? {}))))
+      for (const e of legacy) await setDoc(doc(db, 'users', phone, 'tally', e.id), tallyDocData(e))
+    }
+    try { localStorage.setItem(flagKey, phone) } catch { /* cache flag is best-effort */ }
+  } catch (e) { console.error(e) }
+}
+
 // ── Support contacts (Helpline) ─────────────────────────────────────────────
-// Stored at config/support and maintained by the admin in Dreams Desk →
-// Settings. Every field is optional; '' means that channel is not set yet
+// Stored at config/support and maintained from the staff settings page.
+// Every field is optional; '' means that channel is not set yet
 // and the Helpline shows it as "শীঘ্রই আসছে" instead of a dead link.
 export type SupportContacts = { call: string; whatsapp: string; telegram: string; facebook: string; youtube: string }
 export const EMPTY_SUPPORT: SupportContacts = { call: '', whatsapp: '', telegram: '', facebook: '', youtube: '' }
@@ -464,17 +575,17 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
 }
 
 // ── Managed catalogue ────────────────────────────────────────────────────────
-// Collections (Dreams Desk app mirrors these EXACT field names):
+// Collections (the staff app mirrors these EXACT field names):
 //   operators/{slug}   { name, logoKey, active, order }
-//   offers/{id}        { op, title, price, validity, active, order }  (Regular)
-//   drivePacks/{id}    { op, title, price, validity, active, order }  (Drive)
+//   offers/{id}        { op, title, price, validity, category?, active, order }  (Regular)
+//   drivePacks/{id}    { op, title, price, validity, category?, active, order }  (Drive)
 //   billers/{id}       { op, title, active, order }
 //   payMethods/{slug}  { name, number, active, order }  (number = the receiving
 //                        number users send money to; '' = not set yet)
 //   banners/{id}       { text, bg, active, order }
 
 export type OperatorItem = { slug: string; name: string; logoKey: string; active: boolean; order: number }
-export type OfferItem = { id: number; op: string; title: string; price: number; validity: string; active: boolean; order: number }
+export type OfferItem = { id: number; op: string; title: string; price: number; validity: string; category?: string; active: boolean; order: number }
 export type BillerItem = { id: number; op: string; title: string; active: boolean; order: number }
 export type PayMethodItem = { slug: string; name: string; number: string; active: boolean; order: number }
 export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
@@ -490,16 +601,16 @@ export const BUILTIN_OPERATORS: OperatorItem[] = OPERATOR_NAMES.map((name, i) =>
   order: i,
 }))
 export const BUILTIN_OFFERS: OfferItem[] = [
-  { id: 1, op: 'GP', title: '30GB + 500 min Combo', price: 498, validity: '30 days', active: true, order: 0 },
-  { id: 2, op: 'Robi', title: '20GB Internet Pack', price: 299, validity: '28 days', active: true, order: 1 },
-  { id: 3, op: 'Airtel', title: '15GB + 300 min', price: 348, validity: '30 days', active: true, order: 2 },
-  { id: 4, op: 'Banglalink', title: '40GB Mega Pack', price: 599, validity: '30 days', active: true, order: 3 },
+  { id: 1, op: 'GP', title: '30GB + 500 min Combo', price: 498, validity: '30 days', category: 'Combo', active: true, order: 0 },
+  { id: 2, op: 'Robi', title: '20GB Internet Pack', price: 299, validity: '28 days', category: 'Internet', active: true, order: 1 },
+  { id: 3, op: 'Airtel', title: '15GB + 300 min', price: 348, validity: '30 days', category: 'Combo', active: true, order: 2 },
+  { id: 4, op: 'Banglalink', title: '40GB Mega Pack', price: 599, validity: '30 days', category: 'Internet', active: true, order: 3 },
 ]
 export const BUILTIN_DRIVE: OfferItem[] = [
-  { id: 5, op: 'GP', title: 'Drive: 50GB Special', price: 648, validity: '30 days', active: true, order: 0 },
-  { id: 6, op: 'Robi', title: 'Drive: 25GB + 600 min', price: 448, validity: '30 days', active: true, order: 1 },
-  { id: 7, op: 'Teletalk', title: '10GB Student Pack', price: 149, validity: '15 days', active: true, order: 2 },
-  { id: 8, op: 'Skitto', title: 'Drive: 12GB Social', price: 199, validity: '30 days', active: true, order: 3 },
+  { id: 5, op: 'GP', title: 'Drive: 50GB Special', price: 648, validity: '30 days', category: 'Internet', active: true, order: 0 },
+  { id: 6, op: 'Robi', title: 'Drive: 25GB + 600 min', price: 448, validity: '30 days', category: 'Combo', active: true, order: 1 },
+  { id: 7, op: 'Teletalk', title: '10GB Student Pack', price: 149, validity: '15 days', category: 'Internet', active: true, order: 2 },
+  { id: 8, op: 'Skitto', title: 'Drive: 12GB Social', price: 199, validity: '30 days', category: 'Internet', active: true, order: 3 },
 ]
 export const BUILTIN_BILLERS: BillerItem[] = [
   { id: 1, op: 'Electricity', title: 'Palli Bidyut Bill Pay', active: true, order: 0 },
@@ -532,11 +643,11 @@ export function subscribeOperators(cb: (items: OperatorItem[]) => void, onErr: (
 }
 export function subscribeOffers(cb: (items: OfferItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<OfferItem>('offers', BUILTIN_OFFERS,
-    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', category: (d.category as string) || undefined, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribeDrivePacks(cb: (items: OfferItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<OfferItem>('drivePacks', BUILTIN_DRIVE,
-    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', category: (d.category as string) || undefined, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribeBillers(cb: (items: BillerItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<BillerItem>('billers', BUILTIN_BILLERS,
@@ -557,8 +668,8 @@ export async function ensureCatalogSeed(): Promise<void> {
   if (!isFirebaseReady || !db) return
   const jobs: { col: string; docs: { id: string; data: Record<string, unknown> }[] }[] = [
     { col: 'operators', docs: BUILTIN_OPERATORS.map(o => ({ id: o.slug, data: { name: o.name, logoKey: o.logoKey, active: o.active, order: o.order } })) },
-    { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, active: o.active, order: o.order } })) },
-    { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, active: o.active, order: o.order } })) },
+    { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
+    { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
     { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, active: b.active, order: b.order } })) },
     { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, number: p.number, active: p.active, order: p.order } })) },
     { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },

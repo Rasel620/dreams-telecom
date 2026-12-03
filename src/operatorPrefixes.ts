@@ -42,6 +42,15 @@ const PREFIX_OWNER: Record<string, string> = {
   '096': 'Brilliant',
 }
 
+/** Best-effort operator label for a number, from its prefix alone
+ *  ('GP', 'Robi', …) — used to pre-pick the operator when a saved
+ *  contact is tapped. '' when the prefix is unknown. */
+export function detectOperatorLabel(raw: string): string {
+  const num = normalizeMobile(raw)
+  if (num.length < 3) return ''
+  return PREFIX_OWNER[num.slice(0, 3)] ?? ''
+}
+
 export type NumberCheck = { ok: true; number: string } | { ok: false; error: string }
 
 export function validateTargetNumber(raw: string, operatorName?: string): NumberCheck {
