@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createRequest, ensureCatalogSeed, getUserDoc, registerUser as dbRegisterUser, setBalance, sha256, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequests, subscribeUserDoc, subscribeUsers, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem } from './dbLayer'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, createRequest, ensureUserProfile, getDeviceId, getUserDoc, isDeviceTrusted, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeUserDoc, trustDevice, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type UserDoc } from './dbLayer'
+import { onAuthStateChanged } from 'firebase/auth'
+import { auth } from './firebase'
 import { isFirebaseReady } from './firebase'
 
 const DB_ERROR_MSG = "Database isn't reachable — check your internet connection, or the database may not be set up yet. Your actions won't be saved right now."
@@ -16,6 +18,7 @@ type Offer = { id: number; op: string; title: string; price: number; validity: s
 type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
 type UserT = { name: string; mobile: string }
+type Stage = 'boot' | 'login' | 'devicePin' | 'changePin' | 'app'
 
 const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, validity: o.validity, kind })
 const DEFAULT_NOTICE: NoticeT = { id: 1, title: 'আলহামদুলিল্লাহ ড্রাইভ চালু', text: 'নতুনরা ভিডিও দেখুন- https://youtu.be/GPxJsqtjtAw', date: '02-12-2026 10:03 AM' }
@@ -52,7 +55,15 @@ function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100
 
 export default function App(){
   const [session, setSession] = useState<string|null>(()=>load('dt_session', null))
-  const [authView, setAuthView] = useState<'login'|'signup'|'forgot'>('login')
+  const [stage, setStage] = useState<Stage>(()=> isFirebaseReady ? 'boot' : (load('dt_session', null) ? 'app' : 'login'))
+  const [userDoc, setUserDoc] = useState<UserDoc|null>(null)
+  const [authError, setAuthError] = useState('')
+  const [deviceAttempts, setDeviceAttempts] = useState(0)
+  const [pinGate, setPinGate] = useState<{desc:string; run:()=>void}|null>(null)
+  const [pinGateValue, setPinGateValue] = useState('')
+  const [pinGateError, setPinGateError] = useState('')
+  const [pinGateBusy, setPinGateBusy] = useState(false)
+  const [authView, setAuthView] = useState<'login'|'signup'|'forgot'|'helpline'>('login')
   const [route, setRoute] = useState<string>('home')
   const [tab, setTab] = useState('home')
   const [balances, setBalances] = useState<Record<string,Bal>>({})
@@ -61,7 +72,7 @@ export default function App(){
   const [notices, setNotices] = useState<NoticeT[]>([DEFAULT_NOTICE])
   const [shop, setShop] = useState(()=>load('dt_shop',''))
   const [tally, setTally] = useState<{id:number;name:string;amount:number;note:string}[]>(()=>load('dt_tally',[]))
-  const [users, setUsers] = useState<UserT[]>([])
+  const [contacts, setContacts] = useState<UserT[]>(()=>load('dt_contacts', []))
   const [operators, setOperators] = useState<OperatorItem[]>(BUILTIN_OPERATORS)
   const [regOffers, setRegOffers] = useState<OfferItem[]>(BUILTIN_OFFERS)
   const [driveOffers, setDriveOffers] = useState<OfferItem[]>(BUILTIN_DRIVE)
@@ -83,16 +94,47 @@ export default function App(){
 
   useEffect(()=>save('dt_history',hist),[hist])
   useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally])
+  useEffect(()=>save('dt_contacts',contacts),[contacts])
 
-  // Realtime data (Firestore via dbLayer; localStorage fallback inside dbLayer
-  // when Firebase is not ready). Balances/requests/notices/users are NOT kept
-  // in localStorage by the app anymore.
+  // Firebase auth stage machine: boot -> login | devicePin | changePin | app
   useEffect(()=>{
+    if(!isFirebaseReady) return
+    if(!auth){ setStage('login'); return }
+    const unsub = onAuthStateChanged(auth, async (user)=>{
+      if(!user){ setSession(null); setUserDoc(null); setStage('login'); return }
+      const ph = (user.email ?? '').split('@')[0]
+      if(!ph){ setStage('login'); return }
+      save('dt_session', ph); setSession(ph)
+      try{
+        const profile = await ensureUserProfile(ph, user.uid)
+        setUserDoc(profile)
+        setBalances(prev=>({ ...prev, [ph]: { main: profile.main, drive: profile.drive } }))
+        if(profile.disabled){
+          await signOutUser(); localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null)
+          setAuthError('This account has been disabled. Please contact the helpline.')
+          setStage('login'); setAuthView('login'); return
+        }
+        const deviceId = getDeviceId()
+        const trusted = await isDeviceTrusted(ph, deviceId)
+        if(!trusted){
+          if(!profile.pinHash){ setStage('changePin') } else { setDeviceAttempts(0); setStage('devicePin') }
+          return
+        }
+        if(profile.mustChangePin || !profile.pinHash){ setStage('changePin'); return }
+        try{ await trustDevice(ph, deviceId) }catch(e){ console.error(e) }
+        setStage('app')
+      }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); setStage('login') }
+    })
+    return ()=>unsub()
+  },[])
+
+  // Data subscriptions only run once the app stage is reached, so catalogue,
+  // notices and the scoped requests feed never fire before sign-in.
+  useEffect(()=>{
+    if(stage!=='app') return
     const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
-    ensureCatalogSeed().catch(onErr)
-    const un1 = subscribeRequests(setRequests, onErr)
+    const un1 = subscribeRequestsFor(phone, setRequests, onErr)
     const un2 = subscribeNotices(setNotices, onErr)
-    const un3 = subscribeUsers(setUsers, onErr)
     const keep = <T,>(set: (v: T[]) => void) => (list: T[]) => { if (list.length) set(list) }
     const un4 = subscribeOperators(keep(setOperators), onErr)
     const un5 = subscribeOffers(keep(setRegOffers), onErr)
@@ -100,20 +142,33 @@ export default function App(){
     const un7 = subscribeBillers(keep(setBillers), onErr)
     const un8 = subscribePayMethods(keep(setPayMethods), onErr)
     const un9 = subscribeBanners(keep(setBanners), onErr)
-    return ()=>{ un1(); un2(); un3(); un4(); un5(); un6(); un7(); un8(); un9() }
-  },[])
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9() }
+  },[stage, phone])
   useEffect(()=>{
-    if(!session) return
+    if(stage!=='app' || !session) return
     const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
-    return subscribeUserDoc(phone, u=>{ if(u) setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive } })) }, onErr)
-  },[session, phone])
+    return subscribeUserDoc(phone, u=>{ if(u){ setUserDoc(u); setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive } })) } }, onErr)
+  },[stage, session, phone])
 
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
   const go = (r:string, t?:string)=>{ setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
-  const logout = ()=>{ localStorage.removeItem('dt_session'); setSession(null); setAuthView('login') }
-  const registerUser = (mobile:string, name='User', passwordHash?:string)=>{
-    setUsers(u=> u.some(x=>x.mobile===mobile)? u : [...u,{name,mobile}])
-    dbRegisterUser(mobile, name, passwordHash).catch(e=>{ console.error(e); if(isFirebaseReady) setDbError(DB_ERROR_MSG) })
+  const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setAuthView('login'); setStage('login') }
+  const addContact = (u:UserT)=>{ setContacts(c=> c.some(x=>x.mobile===u.mobile)? c : [...c, u]) }
+
+  const requirePin = (desc:string, run:()=>void)=>{
+    if(!isFirebaseReady){ run(); return }
+    if(userDoc?.mustChangePin){ say('Please set your PIN first'); return }
+    setPinGate({desc, run}); setPinGateValue(''); setPinGateError(''); setPinGateBusy(false)
+  }
+  const confirmPinGate = async ()=>{
+    if(!pinGate || pinGateBusy) return
+    if(pinGateValue.length!==4){ setPinGateError('Enter your 4-digit PIN'); return }
+    setPinGateBusy(true)
+    try{
+      const ok = await verifyPin(phone, pinGateValue)
+      if(!ok){ setPinGateError('Wrong PIN'); setPinGateBusy(false); return }
+      const run = pinGate.run; setPinGate(null); setPinGateValue(''); run()
+    }catch(e){ console.error(e); setPinGateError('Could not verify PIN. Please try again.'); setPinGateBusy(false) }
   }
 
   const submitRequest = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
@@ -121,27 +176,60 @@ export default function App(){
     const req: Req = { ...r, id: Date.now(), userPhone: phone, status: 'Pending', date: nowStr(), ts: Date.now() }
     try{
       await createRequest(req)
-      if(!isFirebaseReady) setRequests(prev=>[req,...prev]) // fallback mode has no realtime feed
+      if(!isFirebaseReady) setRequests(prev=>[req,...prev])
       go('success')
     }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG) }
   }
 
-  // Returns an error string to show on the Login screen, or null on success.
   const handleLogin = async (m:string, pw:string): Promise<string|null>=>{
-    const mobile = m.trim() || DEMO_PHONE
+    const mobile = m.trim()
+    if(!mobile) return 'Enter your mobile number.'
+    if(!isFirebaseReady){
+      save('dt_session', mobile); setSession(mobile); setStage('app'); return null
+    }
+    try{ await signInUser(mobile, pw); setAuthError(''); return null }
+    catch(e){ return e instanceof Error ? e.message : 'Wrong mobile number or password.' }
+  }
+  const handleSignup = async (m:string, name:string, pw:string, pin:string): Promise<string|null>=>{
+    const mobile = m.trim()
+    if(!isFirebaseReady){
+      dbRegisterUser(mobile, name||'User').catch(()=>{})
+      save('dt_session', mobile); setSession(mobile); setStage('app'); return null
+    }
     try{
-      const doc = await getUserDoc(mobile)
-      const hash = await sha256(pw)
-      if(doc?.passwordHash){
-        if(doc.passwordHash !== hash) return 'Wrong password. Please try again.'
-      }else{
-        // New account or legacy/demo doc without a password: protect it with
-        // the hash of the password just entered. Plain password never stored.
-        registerUser(mobile, doc?.name || 'User', hash)
+      await signUpUser(mobile, name||'User', pw, pin)
+      save('dt_session', mobile); setSession(mobile)
+      try{ await trustDevice(mobile, getDeviceId()) }catch(e){ console.error(e) }
+      try{ const profile = await getUserDoc(mobile); if(profile) setUserDoc(profile) }catch{}
+      setStage('app'); return null
+    }catch(e){ return e instanceof Error ? e.message : 'Could not create account. Please try again.' }
+  }
+  const handleDevicePin = async (pin:string): Promise<string|null>=>{
+    try{
+      const ok = await verifyPin(phone, pin)
+      if(ok){
+        setDeviceAttempts(0)
+        await trustDevice(phone, getDeviceId())
+        const profile = await getUserDoc(phone); if(profile) setUserDoc(profile)
+        if(profile?.mustChangePin || !profile?.pinHash){ setStage('changePin') } else { setStage('app') }
+        return null
       }
-    }catch(e){ console.error(e); if(isFirebaseReady){ setDbError(DB_ERROR_MSG); return DB_ERROR_MSG } }
-    save('dt_session', mobile); setSession(mobile)
-    return null
+      const next = deviceAttempts + 1; setDeviceAttempts(next)
+      if(next>=3){
+        await signOutUser(); localStorage.removeItem('dt_session'); setSession(null)
+        setAuthError('Too many wrong PIN attempts. Please log in again.')
+        setStage('login'); setAuthView('login'); return null
+      }
+      return `Wrong PIN. ${3-next} attempt${3-next===1?'':'s'} left.`
+    }catch(e){ console.error(e); return 'Could not verify PIN. Please try again.' }
+  }
+  const handleChangePin = async (newPin:string): Promise<string|null>=>{
+    try{
+      await dbSetPin(phone, newPin)
+      await trustDevice(phone, getDeviceId())
+      setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev)
+      setStage('app'); return null
+    }catch(e){ console.error(e); return 'Could not set PIN. Please try again.' }
   }
   const myHist: Hist[] = useMemo(()=>{
     const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status }))
@@ -149,44 +237,79 @@ export default function App(){
   },[requests, hist, phone])
 
   // ---------- AUTH ----------
-  if(!session){
+  if(stage==='boot'){
+    return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl flex items-center justify-center"><p className="text-gray-500 font-semibold">Loading…</p></div>
+  }
+  if(stage==='devicePin'){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
       {!!dbError && <DbBanner/>}
-      {authView==='login' && <Login onLogin={handleLogin} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>{save('dt_session',DEMO_PHONE); setSession(DEMO_PHONE); setRoute('helpline')}} />}
-      {authView==='signup' && <Signup back={()=>setAuthView('login')} done={async (m,name,pw)=>{ const mobile=m||DEMO_PHONE; const hash=await sha256(pw); save('dt_session',mobile); setSession(mobile); registerUser(mobile, name||'User', hash) }} />}
-      {authView==='forgot' && <Forgot back={()=>setAuthView('login')} done={()=>setAuthView('login')} />}
+      <DevicePinScreen phone={phone} onSubmit={handleDevicePin} onCancel={logout} />
+    </div>
+  }
+  if(stage==='changePin'){
+    return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
+      {!!dbError && <DbBanner/>}
+      <ChangePinScreen onSubmit={handleChangePin} onCancel={logout} />
+    </div>
+  }
+  if(stage!=='app'){
+    return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
+      {!!dbError && <DbBanner/>}
+      {authView==='login' && <Login onLogin={handleLogin} externalErr={authError} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>setAuthView('helpline')} />}
+      {authView==='signup' && <Signup back={()=>setAuthView('login')} done={handleSignup} />}
+      {authView==='forgot' && <Forgot back={()=>setAuthView('login')} />}
+      {authView==='helpline' && <HelplinePage back={()=>setAuthView('login')} say={say} />}
     </div>
   }
 
   return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-[#f7f7f7] relative shadow-xl overflow-x-hidden pb-[76px]">
     {!!dbError && <DbBanner/>}
     <Toast msg={toast}/>
+    {pinGate && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>{ if(!pinGateBusy) setPinGate(null) }}/>
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
+        <h2 className="font-bold text-lg">Confirm with PIN</h2>
+        <p className="text-sm text-gray-600">{pinGate.desc}</p>
+        <input value={pinGateValue} onChange={e=>setPinGateValue(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+        {!!pinGateError && <p className="text-red-600 text-sm font-semibold">{pinGateError}</p>}
+        <button onClick={confirmPinGate} disabled={pinGateBusy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{pinGateBusy?'Checking…':'Confirm'}</button>
+        <button onClick={()=>setPinGate(null)} disabled={pinGateBusy} className="w-full text-gray-500 py-1">Cancel</button>
+      </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
     {route==='home' && <Home phone={phone} bal={bal} showBal={showBal} setShowBal={setShowBal} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
-    {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={users} banners={banners.filter(b=>b.active!==false)}/>}
+    {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
     {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
-    {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
-    {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op })} />}
-    {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op })} useDrive/>}
-    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc })} say={say}/>}
+    {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
+    {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>requirePin(`Buy ${o.title} for ৳${o.price}`, ()=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op }))} />}
+    {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>requirePin(`Buy ${o.title} for ৳${o.price}`, ()=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op }))} useDrive/>}
+    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc }))} say={say}/>}
     {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false).map(p=>p.name)} back={()=>go('home','home')} pick={(m)=>{setPayMethod(m); go('payform')}}/>}
-    {route==='payform' && <PayForm method={payMethod} back={()=>go('addbalance')} say={say} done={(amt,sender,trxid)=>submitRequest({ type:'Add Balance', title:`Add balance — ${payMethod}`, detail:`${payMethod} • From ${sender} • TrxID ${trxid}`, amount:amt, kind:'main', credit:true, method:payMethod, sender, trxid })}/>}
+    {route==='payform' && <PayForm method={payMethod} back={()=>go('addbalance')} say={say} done={(amt,sender,trxid)=>requirePin(`Add balance — ${payMethod} — ৳${amt}`, ()=>submitRequest({ type:'Add Balance', title:`Add balance — ${payMethod}`, detail:`${payMethod} • From ${sender} • TrxID ${trxid}`, amount:amt, kind:'main', credit:true, method:payMethod, sender, trxid }))}/>}
     {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} say={say}/>}
     {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} go={go} back={()=>go('home','home')}/>}
-    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ if(dbError){ say(DB_ERROR_MSG); return } registerUser(u.mobile, u.name); say('User added'); go('recharge','recharge') }}/>}
-    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={users}/>}
+    {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} add={(u)=>{ addContact(u); say('User added'); go('recharge','recharge') }}/>}
+    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts}/>}
     {route==='success' && <SuccessPage go={go}/>}
-    {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone}/>}
-    {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{ if(dbError){ say(DB_ERROR_MSG); return } let next: Bal; if(from==='main'){ if(amt>bal.main){say('Insufficient balance'); return} next={main:bal.main-amt, drive:bal.drive+amt} } else { if(amt>bal.drive){say('Insufficient drive balance'); return} next={main:bal.main+amt, drive:bal.drive-amt} } setBalances(prev=>({ ...prev, [phone]: next })); try{ await setBalance(phone, next) }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG); return } addHist('Transfer','Balance transfer',`৳${amt}`,0); say('Transfer done'); go('home','home') }}/>}
+    {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone} verifyPinFn={async (pin:string)=>{ if(!isFirebaseReady) return true; return verifyPin(phone, pin) }} setPinFn={async (pin:string)=>{ await dbSetPin(phone, pin); setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev) }} />}
+    {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{
+      if(dbError){ say(DB_ERROR_MSG); return }
+      const kind = (from==='drive' ? 'drive' : 'main') as 'main'|'drive'
+      if(kind==='main'){ if(amt>bal.main){ say('Insufficient balance'); return } } else { if(amt>bal.drive){ say('Insufficient drive balance'); return } }
+      if(isFirebaseReady){
+        requirePin(`Transfer ৳${amt} ${kind==='main' ? 'Main → Drive' : 'Drive → Main'}`, ()=>{ submitRequest({ type:'Transfer', title: kind==='main' ? 'Transfer Main \u2192 Drive' : 'Transfer Drive \u2192 Main', detail:`\u09F3${amt}`, amount:amt, kind }) })
+        return
+      }
+      let next: Bal; if(kind==='main'){ next={main:bal.main-amt, drive:bal.drive+amt} } else { next={main:bal.main+amt, drive:bal.drive-amt} }
+      setBalances(prev=>({ ...prev, [phone]: next })); try{ await setBalance(phone, next) }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG); return } addHist('Transfer','Balance transfer',`\u09F3${amt}`,0); say('Transfer done'); go('home','home')
+    }}/>}
     {!['topup','payform'].includes(route) && <BottomNav tab={tab} go={go} openDrawer={()=>{setDrawer(true)}} setTab={setTab}/>}
   </div>
 }
 
-function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string,p:string)=>Promise<string|null>; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void}){
+function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(m:string,p:string)=>Promise<string|null>; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void; externalErr?:string}){
   const [m,setM]=useState(''); const [p,setP]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
   const submit = async ()=>{ if(busy) return; setBusy(true); setErr(''); const e = await onLogin(m, p); setBusy(false); if(e) setErr(e) }
   return <div>
@@ -197,7 +320,7 @@ function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string,p:st
     <div className="px-6 pt-4 space-y-4">
       <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.phone}/><input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="flex-1 text-[16px] min-w-0"/></label>
       <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="Password" type="password" className="flex-1 text-[16px] min-w-0"/></label>
-      {!!err && <p className="text-red-600 text-sm font-semibold -mt-2">{err}</p>}
+      {!!(err||externalErr) && <p className="text-red-600 text-sm font-semibold -mt-2">{err||externalErr}</p>}
       <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">Forgot password/pin ?</button></div>
       <button onClick={submit} disabled={busy} className="w-full border border-gray-300 rounded-xl py-3.5 text-[17px] font-semibold shadow-sm disabled:opacity-60" style={{color:G}}>{busy?'Checking…':'Login'}</button>
       <p className="text-center text-[16px]">New User ? <button onClick={goSignup} style={{color:G}} className="font-bold">Sign Up</button></p>
@@ -210,23 +333,57 @@ function Login({onLogin, goSignup, goForgot, goHelpline}:{onLogin:(m:string,p:st
     </div>
   </div>
 }
-function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string)=>void}){
-  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState('')
+function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string,pin:string)=>Promise<string|null>}){
+  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
+  const submit = async ()=>{
+    if(busy) return
+    const mobile=m.trim()
+    if(!/^01[3-9]\d{8}$/.test(mobile)){ setErr('Enter a valid Bangladeshi mobile number.'); return }
+    if(p.length<6){ setErr('Password must be at least 6 characters.'); return }
+    if(p!==cp){ setErr('Passwords do not match.'); return }
+    if(!/^\d{4}$/.test(pin)){ setErr('Transaction PIN must be exactly 4 digits.'); return }
+    setBusy(true); setErr(''); const e = await done(mobile, n.trim(), p, pin); setBusy(false); if(e) setErr(e)
+  }
   return <div><Head title="Sign Up" back={back}/><div className="px-6 pt-6 space-y-4">
-    {[['Full name',n,setN,'text'],['Mobile number',m,setM,'tel'],['Password',p,setP,'password']].map(([l,v,s,t]:any)=>(
-      <label key={l} className="block"><span className="text-sm font-semibold text-gray-600">{l}</span><input value={v} onChange={(e:any)=>s(e.target.value)} type={t} className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>))}
-    <button onClick={()=>done(m||DEMO_PHONE, n, p)} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Create Account</button>
-    <p className="text-center text-sm text-gray-500">Your password is stored only as a secure hash — never in plain text.</p></div></div>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Full name</span><input value={n} onChange={e=>setN(e.target.value)} type="text" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Mobile number</span><input value={m} onChange={e=>setM(e.target.value)} type="tel" inputMode="tel" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Password</span><input value={p} onChange={e=>setP(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Confirm password</span><input value={cp} onChange={e=>setCp(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4-digit)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
+    <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Creating…':'Create Account'}</button>
+    <p className="text-center text-sm text-gray-500">Your password is protected by Firebase secure sign-in.</p></div></div>
 }
-function Forgot({back, done}:{back:()=>void; done:()=>void}){
-  const [m,setM]=useState(''); const [sent,setSent]=useState(false)
+function DevicePinScreen({phone, onSubmit, onCancel}:{phone:string; onSubmit:(pin:string)=>Promise<string|null>; onCancel:()=>void}){
+  const [pin,setPin]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
+  const submit = async ()=>{ if(busy) return; if(!/^\d{4}$/.test(pin)){ setErr('Enter your 4-digit PIN'); return } setBusy(true); setErr(''); const e = await onSubmit(pin); setBusy(false); if(e) setErr(e) }
+  return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">New device check</h1></div>
+    <div className="px-6 pt-6 space-y-4">
+      <p className="text-gray-600 text-sm">This device is not recognised for <b>{phone}</b>. Enter your transaction PIN to continue.</p>
+      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+      {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
+      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Checking…':'Continue'}</button>
+      <button onClick={onCancel} className="w-full text-gray-500 py-1">Cancel and log out</button>
+    </div></div>
+}
+function ChangePinScreen({onSubmit, onCancel}:{onSubmit:(pin:string)=>Promise<string|null>; onCancel:()=>void}){
+  const [pin,setPin]=useState(''); const [cp,setCp]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
+  const submit = async ()=>{ if(busy) return; if(!/^\d{4}$/.test(pin)){ setErr('PIN must be exactly 4 digits.'); return } if(pin!==cp){ setErr('PINs do not match.'); return } setBusy(true); setErr(''); const e = await onSubmit(pin); setBusy(false); if(e) setErr(e) }
+  return <div><div style={{background:G}} className="pt-12 pb-10 flex flex-col items-center"><Logo size={90}/><h1 className="text-white text-[22px] font-extrabold mt-3">Set your PIN</h1></div>
+    <div className="px-6 pt-6 space-y-4">
+      <p className="text-gray-600 text-sm">Please set a new 4-digit transaction PIN to continue.</p>
+      <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="New 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+      <input value={cp} onChange={e=>setCp(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Confirm PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
+      {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
+      <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'Saving…':'Save PIN'}</button>
+      <button onClick={onCancel} className="w-full text-gray-500 py-1">Cancel and log out</button>
+    </div></div>
+}
+function Forgot({back}:{back:()=>void}){
   return <div><Head title="Forgot password/pin" back={back}/><div className="px-6 pt-6 space-y-4">
-    <p className="text-gray-600 text-sm">Enter your mobile number. In this demo a reset code is shown on screen.</p>
-    <input value={m} onChange={e=>setM(e.target.value)} placeholder="Mobile number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3.5"/>
-    {sent && <div className="bg-green-50 border border-green-200 rounded-xl p-4 text-sm">Demo reset code: <b>123456</b> — use any new password to continue.</div>}
-    <button onClick={()=> sent? done() : setSent(true)} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">{sent?'Back to Login':'Send Reset Code'}</button></div></div>
+    <p className="text-gray-600 text-sm leading-relaxed">Forgot your password or PIN? Please contact the helpline — your access will be reset after verification.</p>
+    <button onClick={back} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold">Back to Login</button></div></div>
 }
-
 function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; openDrawer:()=>void}){
   return <div className="flex items-center gap-2 px-3 py-2.5 bg-white sticky top-0 z-20 shadow-sm">
     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -289,7 +446,7 @@ function OperatorPage({back, pick, operators}:{back:()=>void; pick:(op:string)=>
       <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op.name}</span></button>})}
   </div></div>
 }
-function Topup({operator, back, bal, done, say}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void}){
+function Topup({operator, back, bal, done, say, verify}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>}){
   const [num,setNum]=useState(''); const [amt,setAmt]=useState('20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
   const next=()=>{ if(num.replace(/\D/g,'').length<11){say('Enter a valid 11-digit number'); return} if(!amt||+amt<=0){say('Enter amount'); return} setStep(2) }
   return <div className="pb-20"><Head title="Topup" back={back}/>
@@ -305,8 +462,8 @@ function Topup({operator, back, bal, done, say}:{operator:string; back:()=>void;
       <h2 className="font-bold text-lg">Confirm Recharge</h2>
       <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{operator||'Auto-detect'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{bal.main}</p>
       <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl px-3 py-2.5">This sends a <b>request</b>. Your balance will be deducted only after the request is approved.</p>
-      <input value={pin} onChange={e=>setPin(e.target.value)} placeholder="Enter PIN (any 4 digits, demo)" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-      <button onClick={()=>{ if(pin.length<4){say('Enter a 4-digit PIN'); return} done(+amt, num, operator) }} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button>
+      <input value={pin} onChange={e=>setPin(e.target.value)} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
+      <button onClick={async ()=>{ if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, num, operator) }} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button>
       <button onClick={()=>setStep(1)} className="w-full text-gray-500">Back</button>
     </div>}
   </div>
@@ -398,12 +555,25 @@ function TransferPage({back, bal, done}:{back:()=>void; bal:Bal; done:(amt:numbe
   <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
   <button onClick={()=>{ if(amt&&+amt>0) done(+amt,from)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Transfer</button></div></div>
 }
-function DetailPage({title, back, say, logout, bal, phone}:{title:string; back:()=>void; say:(m:string)=>void; logout:()=>void; bal:Bal; phone:string}){
+function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn}:{title:string; back:()=>void; say:(m:string)=>void; logout:()=>void; bal:Bal; phone:string; verifyPinFn:(pin:string)=>Promise<boolean>; setPinFn:(pin:string)=>Promise<void>}){
   const [v,setV]=useState('')
-  const info:Record<string,string>={ 'Membership':'Your plan: GOLD (Demo). Membership benefits and upgrade options will appear here.','My Device':'Device: Android (this browser) • Demo device ID: DT-DEMO-001','Device lock':'Device lock is OFF (demo). Toggle in a real build would lock this account to one device.','Seller/Vendor':'Seller/Vendor panel (demo). Apply to become a vendor from here.','Two Step':'Two-step verification is OFF (demo).','Api key':'Your demo API key: dt_demo_xxxxxxxxxxxx — never share a real key publicly.','Blood Donate':'Blood Donate (demo): register as a donor or search donors by group.','Language':'Language: English / বাংলা — demo toggle below.','Refer':'Your demo referral code: DREAMS2026. Share it with friends.','Share':'Share DreamsTelecom with friends (demo).','Complain':'Write your complain below and submit (demo — saved locally).','Privacy Policy':'DreamsTelecom demo privacy policy: this prototype stores data only in your browser localStorage. No data is sent anywhere.','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Withdrawal':'Coins: 0 • Withdrawal (demo). Minimum withdrawal rules would apply in the real app.','Notification':'See the Notice page for the latest announcement.'}
+  const [curPin,setCurPin]=useState(''); const [newPin,setNewPin]=useState(''); const [busy,setBusy]=useState(false)
+  const info:Record<string,string>={ 'Membership':'Your plan: GOLD (Demo). Membership benefits and upgrade options will appear here.','My Device':'Device: Android (this browser) • Demo device ID: DT-DEMO-001','Device lock':'Device lock is OFF (demo). Toggle in a real build would lock this account to one device.','Seller/Vendor':'Seller/Vendor panel (demo). Apply to become a vendor from here.','Two Step':'Two-step verification is OFF (demo).','Api key':'Your demo API key: dt_demo_xxxxxxxxxxxx — never share a real key publicly.','Blood Donate':'Blood Donate (demo): register as a donor or search donors by group.','Language':'Language: English / বাংলা — demo toggle below.','Refer':'Your demo referral code: DREAMS2026. Share it with friends.','Share':'Share DreamsTelecom with friends (demo).','Complain':'Write your complain below and submit (demo — saved locally).','Privacy Policy':'DreamsTelecom demo privacy policy: this prototype stores data only in your browser localStorage. No data is sent anywhere.','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Withdrawal':'Coins: 0 • Withdrawal (demo). Minimum withdrawal rules would apply in the real app.','Notification':'See the Notice page for the latest announcement.','Change Pin':'Change your 4-digit transaction PIN.','Change Password':'To change your login password, please contact the helpline.'}
+  const savePin = async ()=>{
+    if(busy) return
+    if(!/^\d{4}$/.test(curPin)){ say('Enter your current 4-digit PIN'); return }
+    if(!/^\d{4}$/.test(newPin)){ say('New PIN must be exactly 4 digits'); return }
+    setBusy(true)
+    try{
+      const ok = await verifyPinFn(curPin)
+      if(!ok){ say('Wrong PIN'); setBusy(false); return }
+      await setPinFn(newPin); say('PIN changed successfully'); setCurPin(''); setNewPin('')
+    }catch(e){ console.error(e); say('Could not change PIN. Please try again.') }
+    setBusy(false)
+  }
   return <div><Head title={title||'Details'} back={back}/><div className="m-3 bg-white rounded-2xl shadow-sm p-5 space-y-4">
     <p className="text-gray-700 leading-relaxed">{info[title]||'This is a demo detail page for '+title+'.'}</p>
-    {(title==='Change Pin'||title==='Change Password') && <><input value={v} onChange={e=>setV(e.target.value)} type="password" placeholder={title==='Change Pin'?'New PIN (4 digits)':'New password'} className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={()=>say(title+' updated (demo)')} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Save</button></>}
+    {title==='Change Pin' && <><input value={curPin} onChange={e=>setCurPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="Current PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={newPin} onChange={e=>setNewPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="New PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={savePin} disabled={busy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{busy?'Saving…':'Save'}</button></>}
     {title==='Complain' && <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="Write your complain…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>say('Complain submitted (demo)')} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Submit</button></>}
     {title==='Language' && <div className="flex gap-2"><button onClick={()=>say('Language: English')} style={{background:G}} className="flex-1 text-white font-bold rounded-xl py-3">English</button><button onClick={()=>say('ভাষা: বাংলা (demo)')} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">বাংলা</button></div>}
     {title==='Withdrawal' && <p className="text-sm text-gray-500">Account: {phone} • Main ৳{bal.main} • Drive ৳{bal.drive}</p>}

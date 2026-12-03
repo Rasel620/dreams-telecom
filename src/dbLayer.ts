@@ -6,18 +6,13 @@
 //
 //   Firestore collections:
 //     users/{phone}        doc id = mobile number.
-//                          Fields: name, mobile, main, drive, passwordHash.
+//                          Fields: name, mobile, main, drive, uid, pinHash, disabled, mustChangePin.
 //                          → Balances live as the `main` / `drive` numeric
 //                            FIELDS on the user doc (this is the ONE chosen
 //                            balance model — there is no separate balances
 //                            collection). Balance adjustments and request
 //                            approvals change these fields.
-//                          → `passwordHash` (optional) is the SHA-256 hex
-//                            digest of the user's password (see sha256()
-//                            below). The PLAIN password is never stored
-//                            anywhere. Legacy/demo docs may have no
-//                            passwordHash; login then accepts any password
-//                            and (re)registers the hash of the entered one.
+//                          Balances and profile fields live on this doc.
 //     requests/{id}        doc id = String(req.id) (the Date.now() number the
 //                          app already generates). All Req fields stored as-is.
 //     notices/{id}         doc id = String(notice.id). Fields: title, text, date.
@@ -35,19 +30,23 @@
 // signature changes. NOTE: App.tsx IS now wired to this layer — it subscribes
 // via the subscribe* helpers below (requests, notices, users, own user doc)
 // and writes via createRequest / setBalance / registerUser. In fallback mode
-// registerUser stores password hashes in the localStorage map `dt_pw`
-// (Record<phone,string>) so behaviour mirrors Firestore.
+// Local fallback mirrors Firestore behaviour using localStorage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { collection, doc, getDoc, getDocs, onSnapshot, setDoc, writeBatch } from 'firebase/firestore'
-import { db, isFirebaseReady } from './firebase'
+import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, type User } from 'firebase/auth'
+import { auth, db, isFirebaseReady } from './firebase'
 import { OPERATOR_LOGOS } from './operatorLogos'
+export { onAuthStateChanged, signOut }
+export type { User }
 
 export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
 export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 export type NoticeT = { id: number; title: string; text: string; date: string }
 export type UserT = { name: string; mobile: string }
-export type UserDoc = { name: string; main: number; drive: number; passwordHash?: string }
+export type UserDoc = { name: string; mobile?: string; main: number; drive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; lastLogin?: { at: string; deviceId: string } }
+
+export function syntheticEmail(phone: string): string { return phone + '@users.dreamstelecom.app' }
 
 const DEMO_PHONE = '01646464646'
 export const DEFAULT_NOTICE: NoticeT = { id: 1, title: 'আলহামদুলিল্লাহ ড্রাইভ চালু', text: 'নতুনরা ভিডিও দেখুন- https://youtu.be/GPxJsqtjtAw', date: '02-12-2026 10:03 AM' }
@@ -71,39 +70,137 @@ export async function getUsers(): Promise<UserT[]> {
   return load<UserT[]>('dt_users', [{ name: 'Demo User', mobile: '01700000000' }])
 }
 
-/** SHA-256 hex digest of a text (e.g. a password). Never store the plain text. */
+/** SHA-256 hex digest of a text (e.g. a PIN). Never store the plain text. */
 export async function sha256(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** Mirrors App.tsx registerUser(): adds the user if the mobile is new.
- *  When passwordHash is provided it is stored on the user doc (Firestore) or
- *  in the localStorage `dt_pw` map (fallback) — never the plain password. */
-export async function registerUser(mobile: string, name = 'User', passwordHash?: string): Promise<void> {
+export async function registerUser(mobile: string, name = 'User'): Promise<void> {
   if (isFirebaseReady && db) {
-    // merge:true → never overwrites existing balances.
-    const fields: Record<string, unknown> = { name, mobile }
-    if (passwordHash) fields.passwordHash = passwordHash
-    await setDoc(doc(db, 'users', mobile), fields, { merge: true })
+    await setDoc(doc(db, 'users', mobile), { name, mobile }, { merge: true })
     return
   }
   const users = load<UserT[]>('dt_users', [])
   if (!users.some(x => x.mobile === mobile)) save('dt_users', [...users, { name, mobile }])
-  if (passwordHash) {
-    const pw = load<Record<string, string>>('dt_pw', {})
-    pw[mobile] = passwordHash
-    save('dt_pw', pw)
+}
+
+export function friendlyAuthError(e: unknown): string {
+  const code = (e as { code?: string })?.code ?? ''
+  const msg = (e as { message?: string })?.message ?? ''
+  if (code.includes('email-already-in-use') || msg.includes('email-already-in-use')) return 'This number already has an account \u2014 please log in.'
+  if (code.includes('weak-password')) return 'Password is too weak \u2014 use at least 6 characters.'
+  if (code.includes('invalid-email')) return 'Invalid mobile number.'
+  if (code.includes('network-request-failed')) return 'Network error \u2014 please check your connection and try again.'
+  return msg || 'Something went wrong. Please try again.'
+}
+
+export async function signUpUser(phone: string, name: string, password: string, pin: string): Promise<User> {
+  if (!isFirebaseReady || !auth || !db) throw new Error('Secure sign-in is not available right now.')
+  let cred
+  try {
+    cred = await createUserWithEmailAndPassword(auth, syntheticEmail(phone), password)
+  } catch (e) { throw new Error(friendlyAuthError(e)) }
+  const pinHash = await sha256(pin)
+  const ref = doc(db, 'users', phone)
+  const existing = await getDoc(ref)
+  if (existing.exists()) {
+    // Merge into the existing (legacy) doc: attach identity + PIN only.
+    // Balances are preserved untouched, and `disabled` is deliberately NOT
+    // written here — the security rules reserve that field to the admin,
+    // and a self-update touching it would be denied.
+    await setDoc(ref, { name, uid: cred.user.uid, pinHash, mustChangePin: false }, { merge: true })
+  } else {
+    await setDoc(ref, { name, mobile: phone, uid: cred.user.uid, pinHash, main: 0, drive: 0, disabled: false, mustChangePin: false })
   }
+  return cred.user
+}
+
+export async function signInUser(phone: string, password: string): Promise<User> {
+  if (!isFirebaseReady || !auth) throw new Error('Secure sign-in is not available right now.')
+  try {
+    const cred = await signInWithEmailAndPassword(auth, syntheticEmail(phone), password)
+    return cred.user
+  } catch (e) {
+    try {
+      const docSnap = await getUserDoc(phone)
+      if (docSnap && !docSnap.uid) {
+        throw new Error('This account was created before the new secure login. Please register again with the same number to secure your account.')
+      }
+    } catch (inner) {
+      if (inner instanceof Error && inner.message.includes('created before the new secure login')) throw inner
+    }
+    throw new Error('Wrong mobile number or password.')
+  }
+}
+
+export function getDeviceId(): string {
+  let id = localStorage.getItem('dt_device_id')
+  if (!id) { id = crypto.randomUUID(); localStorage.setItem('dt_device_id', id) }
+  return id
+}
+
+export async function isDeviceTrusted(phone: string, deviceId: string): Promise<boolean> {
+  if (isFirebaseReady && db) {
+    try { const snap = await getDoc(doc(db, 'users', phone, 'devices', deviceId)); return snap.exists() } catch { return false }
+  }
+  const trusted = load<Record<string, string[]>>('dt_trusted_devices', {})
+  return (trusted[phone] ?? []).includes(deviceId)
+}
+
+export async function trustDevice(phone: string, deviceId: string): Promise<void> {
+  const at = new Date().toLocaleString('en-GB')
+  if (isFirebaseReady && db) {
+    await setDoc(doc(db, 'users', phone, 'devices', deviceId), { createdAt: Date.now(), lastSeen: Date.now() }, { merge: true })
+    try { await updateDoc(doc(db, 'users', phone), { lastLogin: { at, deviceId } }) } catch { await setDoc(doc(db, 'users', phone), { lastLogin: { at, deviceId } }, { merge: true }) }
+    return
+  }
+  const trusted = load<Record<string, string[]>>('dt_trusted_devices', {})
+  if (!(trusted[phone] ?? []).includes(deviceId)) { trusted[phone] = [...(trusted[phone] ?? []), deviceId]; save('dt_trusted_devices', trusted) }
+}
+
+export async function verifyPin(phone: string, pin: string): Promise<boolean> {
+  const docSnap = await getUserDoc(phone)
+  if (!docSnap?.pinHash) return false
+  return (await sha256(pin)) === docSnap.pinHash
+}
+
+export async function setPin(phone: string, pin: string): Promise<void> {
+  const pinHash = await sha256(pin)
+  if (isFirebaseReady && db) { await updateDoc(doc(db, 'users', phone), { pinHash, mustChangePin: false }); return }
+  const pins = load<Record<string, string>>('dt_pins', {}); pins[phone] = pinHash; save('dt_pins', pins)
+}
+
+export async function ensureUserProfile(phone: string, uid: string): Promise<UserDoc> {
+  if (isFirebaseReady && db) {
+    const ref = doc(db, 'users', phone)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) {
+      const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, disabled: false }
+      await setDoc(ref, profile)
+      return profile
+    }
+    return toUserDoc(snap.data() as Record<string, unknown>)!
+  }
+  return lsUserDoc(phone) ?? { name: 'User', main: 0, drive: 0, disabled: false }
+}
+
+export async function signOutUser(): Promise<void> {
+  if (auth) { try { await signOut(auth) } catch {} }
 }
 
 function toUserDoc(data: Record<string, unknown> | undefined): UserDoc | null {
   if (!data) return null
   return {
     name: (data.name as string) ?? 'User',
+    mobile: data.mobile as string | undefined,
     main: (data.main as number) ?? 0,
     drive: (data.drive as number) ?? 0,
-    passwordHash: data.passwordHash as string | undefined,
+    uid: data.uid as string | undefined,
+    pinHash: data.pinHash as string | undefined,
+    disabled: data.disabled as boolean | undefined,
+    mustChangePin: data.mustChangePin as boolean | undefined,
+    lastLogin: data.lastLogin as { at: string; deviceId: string } | undefined,
   }
 }
 
@@ -112,8 +209,8 @@ function lsUserDoc(phone: string): UserDoc | null {
   const balances = load<Record<string, Bal> | null>('dt_balances', null)
   const bal = balances?.[phone] ?? (phone === DEMO_PHONE ? lsBalances()[phone] : undefined)
   if (!u && !bal) return null
-  const pw = load<Record<string, string>>('dt_pw', {})
-  return { name: u?.name ?? 'User', main: bal?.main ?? 0, drive: bal?.drive ?? 0, passwordHash: pw[phone] }
+  const pins = load<Record<string, string>>('dt_pins', {})
+  return { name: u?.name ?? 'User', main: bal?.main ?? 0, drive: bal?.drive ?? 0, pinHash: pins[phone] }
 }
 
 /** One-off read of a single user doc (same shape subscribeUserDoc delivers). */
@@ -202,6 +299,17 @@ export function subscribeRequests(cb: (reqs: Req[]) => void, onErr: (e: Error) =
       err => onErr(err))
   }
   cb(load<Req[]>('dt_requests', []))
+  return () => {}
+}
+
+export function subscribeRequestsFor(phone: string, cb: (reqs: Req[]) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    const q = query(collection(db, 'requests'), where('userPhone', '==', phone))
+    return onSnapshot(q,
+      snap => cb(snap.docs.map(d => d.data() as Req).sort((a, b) => b.ts - a.ts || b.id - a.id)),
+      err => onErr(err))
+  }
+  cb(load<Req[]>('dt_requests', []).filter(r => r.userPhone === phone))
   return () => {}
 }
 
