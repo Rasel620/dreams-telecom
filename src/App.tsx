@@ -114,6 +114,8 @@ export default function App(){
   const [detail, setDetail] = useState('')
   const [payMethodItem, setPayMethodItem] = useState<PayMethodItem|null>(null)
   const [operator, setOperator] = useState('')
+  const [driveOp, setDriveOp] = useState<string|null>(null)
+  const [regOp, setRegOp] = useState<string|null>(null)
   const [query, setQuery] = useState('')
   const [slide, setSlide] = useState(0)
   const say = (m:string)=>{ setToast(m); setTimeout(()=>setToast(''),2600) }
@@ -184,7 +186,7 @@ export default function App(){
   },[stage, session, phone])
 
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
-  const go = (r:string, t?:string)=>{ setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
+  const go = (r:string, t?:string)=>{ if(r==='drive') setDriveOp(null); if(r==='offers') setRegOp(null); setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
   const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setDbError(''); setAuthView('login'); setStage('login') }
   const addContact = (u:UserT)=>{ setContacts(c=> c.some(x=>x.mobile===u.mobile)? c : [...c, u]) }
 
@@ -361,8 +363,12 @@ export default function App(){
     {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
     {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
     {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
-    {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>openNumGate(o,'Regular Offer','main')} />}
-    {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>openNumGate(o,'Drive','drive')} useDrive/>}
+    {route==='offers' && (regOp===null
+      ? <OfferChooser title="Regular offer" operators={operators} items={regOffers} back={()=>go('home','home')} pick={(name)=>setRegOp(name)}/>
+      : <OperatorOfferList key={'reg-'+regOp} title="Regular offer" op={regOp} operators={operators} offers={regOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===regOp.trim().toLowerCase()).map(o=>toOffer(o,'Regular offer'))} back={()=>setRegOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Regular Offer','main')}/>)}
+    {route==='drive' && (driveOp===null
+      ? <OfferChooser title="Drive" operators={operators} items={driveOffers} back={()=>go('home','home')} pick={(name)=>setDriveOp(name)}/>
+      : <OperatorOfferList key={'drive-'+driveOp} title="Drive" op={driveOp} operators={operators} offers={driveOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===driveOp.trim().toLowerCase()).map(o=>toOffer(o,'Drive'))} back={()=>setDriveOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Drive','drive')} useDrive/>)}
     {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc }))} say={say}/>}
     {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
     {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })}/>}
@@ -560,6 +566,62 @@ function OfferList({title, offers, back, bal, buy, useDrive}:{title:string; offe
     <p className="px-4 text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl mx-3 px-3 py-2.5 mt-2">{HOLD_NOTE}</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
     <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex justify-between gap-3"><div className="min-w-0"><div className="font-bold">{o.title}</div><div className="text-sm text-gray-500">{o.op} • Validity {o.validity}</div></div><div className="text-right shrink-0"><div className="font-extrabold" style={{color:G}}>৳{o.price}</div><button onClick={()=>buy(o)} style={{background:G}} className="text-white text-sm font-bold px-4 py-1.5 rounded-full mt-1">Request</button></div></div>)}</div></div>
+}
+/** Operator-first step for Drive / Regular Offer: shows only the operators
+ *  that actually have at least one active pack/offer, so the user picks an
+ *  operator first and then sees just that operator's list. Catalogue
+ *  operators come first (with their logos); any pack whose `op` name is not
+ *  in the catalogue is appended so no pack is ever unreachable. */
+function OfferChooser({title, operators, items, back, pick}:{title:string; operators:OperatorItem[]; items:OfferItem[]; back:()=>void; pick:(name:string)=>void}){
+  const norm=(s:string)=>s.trim().toLowerCase()
+  const active=items.filter(i=>i.active!==false)
+  const seen=new Set<string>()
+  const tiles:{key:string; name:string; logoKey:string; count:number}[]=[]
+  operators.filter(o=>o.active!==false).forEach(o=>{
+    const count=active.filter(i=>norm(i.op)===norm(o.name)).length
+    if(count>0){ tiles.push({key:o.slug, name:o.name, logoKey:o.logoKey||o.name, count}); seen.add(norm(o.name)) }
+  })
+  active.forEach(i=>{
+    const k=norm(i.op)
+    if(k && !seen.has(k)){ seen.add(k); tiles.push({key:'x-'+k, name:i.op, logoKey:OPERATOR_LOGOS[i.op]?i.op:'', count:active.filter(x=>norm(x.op)===k).length}) }
+  })
+  const noun=title==='Drive'?'drive pack':'offer'
+  return <div><Head title={title} back={back}/>
+    <p className="px-4 pt-3 text-[15px] text-gray-600">Operator বেছে নিন — তারপর শুধু ওই operator-এর {noun} গুলো দেখুন।</p>
+    {!tiles.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
+    <div className="grid grid-cols-3 gap-2.5 p-3">{tiles.map(t=>{ const logo=OPERATOR_LOGOS[t.logoKey]; return <button key={t.key} onClick={()=>pick(t.name)} className="bg-white border border-gray-200 rounded-xl py-4 px-1 flex flex-col items-center gap-1.5 shadow-sm min-h-[108px] justify-center">
+      {t.name==='Robi+Airtel Family' && OPERATOR_LOGOS['Robi'] && OPERATOR_LOGOS['Airtel']
+        ? <span className="flex items-center justify-center gap-1 h-10 w-full overflow-hidden"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="h-10 max-w-[48%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="h-10 max-w-[48%] object-contain"/></span>
+        : logo ? <img src={logo} alt={t.name} className="h-10 w-full object-contain"/>
+        : <span className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-white text-sm" style={{background:'#0e9f8a'}}>{t.name.slice(0,2).toUpperCase()}</span>}
+      <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{t.name}</span>
+      <span className="text-[11px] text-gray-400">{t.count} {title==='Drive'?'pack':'offer'}{t.count===1?'':'s'}</span></button>})}
+    </div></div>
+}
+/** One operator's Drive packs / Regular Offers: a search box (title filter)
+ *  plus cards with the operator logo at the left, title, price line,
+ *  validity, and a green Buy button that starts the usual number-entry →
+ *  prefix validation → PIN → hold purchase flow. The catalogue data has no
+ *  category or discount fields, so no chip or discount badge is shown. */
+function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDrive}:{title:string; op:string; operators:OperatorItem[]; offers:Offer[]; back:()=>void; bal:Bal; buy:(o:Offer)=>void; useDrive?:boolean}){
+  const [q,setQ]=useState('')
+  const list=offers.filter(o=>o.title.toLowerCase().includes(q.trim().toLowerCase()))
+  const item=operators.find(o=>o.name.trim().toLowerCase()===op.trim().toLowerCase())
+  const logo=(item?OPERATOR_LOGOS[item.logoKey||item.name]:undefined)||OPERATOR_LOGOS[op]
+  return <div><Head title={`${title} — ${op}`} back={back}/>
+    <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
+    <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
+    <p className="text-sm bg-orange-50 border border-orange-200 text-orange-700 rounded-xl mx-3 px-3 py-2.5 mt-2">{HOLD_NOTE}</p>
+    {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
+    <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 flex items-center gap-3">
+      <span className="w-11 h-11 shrink-0 rounded-full bg-gray-50 border border-gray-100 flex items-center justify-center overflow-hidden">{logo ? <img src={logo} alt={op} className="max-w-[80%] max-h-[80%] object-contain"/> : <span className="font-extrabold text-sm" style={{color:G}}>{op.slice(0,2).toUpperCase()}</span>}</span>
+      <div className="flex-1 min-w-0">
+        <div className="font-bold leading-snug">{o.title}</div>
+        <div className="text-sm text-gray-500">price: ৳{o.price}</div>
+        {!!o.validity && <div className="text-[13px] text-gray-500 flex items-center gap-1 mt-0.5"><I d={P.clock} size={14} color="#9ca3af"/><span>মেয়াদ: {o.validity}</span></div>}
+      </div>
+      <button onClick={()=>buy(o)} style={{background:G}} className="shrink-0 text-white font-bold px-4 py-2.5 rounded-full shadow-sm active:scale-95">Buy ৳{o.price}</button>
+    </div>)}</div></div>
 }
 function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string)=>void; say:(m:string)=>void; billers:BillerItem[]}){
   const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
