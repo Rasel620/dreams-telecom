@@ -123,10 +123,15 @@ export default function App(){
         if(profile.mustChangePin || !profile.pinHash){ setStage('changePin'); return }
         try{ await trustDevice(ph, deviceId) }catch(e){ console.error(e) }
         setStage('app')
-      }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); setStage('login') }
+      }catch(e){ console.error(e); setStage('login') } // pre-login failures must NEVER raise the global DB banner — it is for post-login listener failures only
     })
     return ()=>unsub()
   },[])
+
+  // The DB banner belongs to the signed-in app only: every entry into the
+  // app stage starts with a clean slate, and a genuine post-login listener
+  // failure (the subscriptions below) is what sets it again.
+  useEffect(()=>{ if(stage==='app') setDbError('') },[stage])
 
   // Data subscriptions only run once the app stage is reached, so catalogue,
   // notices and the scoped requests feed never fire before sign-in.
@@ -152,7 +157,7 @@ export default function App(){
 
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
   const go = (r:string, t?:string)=>{ setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
-  const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setAuthView('login'); setStage('login') }
+  const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setDbError(''); setAuthView('login'); setStage('login') }
   const addContact = (u:UserT)=>{ setContacts(c=> c.some(x=>x.mobile===u.mobile)? c : [...c, u]) }
 
   const requirePin = (desc:string, run:()=>void)=>{
@@ -242,19 +247,16 @@ export default function App(){
   }
   if(stage==='devicePin'){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
-      {!!dbError && <DbBanner/>}
       <DevicePinScreen phone={phone} onSubmit={handleDevicePin} onCancel={logout} />
     </div>
   }
   if(stage==='changePin'){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
-      {!!dbError && <DbBanner/>}
       <ChangePinScreen onSubmit={handleChangePin} onCancel={logout} />
     </div>
   }
   if(stage!=='app'){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl overflow-x-hidden">
-      {!!dbError && <DbBanner/>}
       {authView==='login' && <Login onLogin={handleLogin} externalErr={authError} goSignup={()=>setAuthView('signup')} goForgot={()=>setAuthView('forgot')} goHelpline={()=>setAuthView('helpline')} />}
       {authView==='signup' && <Signup back={()=>setAuthView('login')} done={handleSignup} />}
       {authView==='forgot' && <Forgot back={()=>setAuthView('login')} />}

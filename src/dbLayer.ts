@@ -103,8 +103,15 @@ export async function signUpUser(phone: string, name: string, password: string, 
   } catch (e) { throw new Error(friendlyAuthError(e)) }
   const pinHash = await sha256(pin)
   const ref = doc(db, 'users', phone)
-  const existing = await getDoc(ref)
-  if (existing.exists()) {
+  // The production rules deny reading a profile doc that does not exist yet
+  // (every read branch needs resource.data), so for a brand-new account this
+  // getDoc fails with permission-denied — that means "no doc yet", NOT a
+  // database outage: treat it as missing and fall through to the create.
+  // A legacy doc (no uid yet) IS readable by its owner, so the merge path
+  // below still finds it.
+  let existing: Awaited<ReturnType<typeof getDoc>> | null = null
+  try { existing = await getDoc(ref) } catch { existing = null }
+  if (existing?.exists()) {
     // Merge into the existing (legacy) doc: attach identity + PIN only.
     // Balances are preserved untouched, and `disabled` is deliberately NOT
     // written here — the security rules reserve that field to the admin,
@@ -174,13 +181,26 @@ export async function setPin(phone: string, pin: string): Promise<void> {
 export async function ensureUserProfile(phone: string, uid: string): Promise<UserDoc> {
   if (isFirebaseReady && db) {
     const ref = doc(db, 'users', phone)
-    const snap = await getDoc(ref)
-    if (!snap.exists()) {
-      const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, disabled: false }
-      await setDoc(ref, profile)
-      return profile
+    try {
+      const snap = await getDoc(ref)
+      if (snap.exists()) return toUserDoc(snap.data() as Record<string, unknown>)!
+    } catch {
+      // Permission-denied here almost always means the profile doc does not
+      // exist yet (the rules cannot grant a read on a missing doc) — e.g.
+      // this runs from onAuthStateChanged the instant a sign-up creates the
+      // Auth account, racing the sign-up flow's own profile creation.
+      // Fall through and make sure a minimal profile exists instead of
+      // throwing (a throw here used to surface as a bogus "database isn't
+      // reachable" banner on the login / sign-up screens).
     }
-    return toUserDoc(snap.data() as Record<string, unknown>)!
+    const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, disabled: false }
+    try {
+      // Minimal rules-legal create (doc id = own phone, own uid, balances
+      // omitted). Merge mode, so a doc the sign-up flow created in the
+      // meantime — real name, PIN hash, balances — is never clobbered.
+      await setDoc(ref, { mobile: phone, uid }, { merge: true })
+    } catch { /* the sign-up flow creates the full profile; don't block login */ }
+    return profile
   }
   return lsUserDoc(phone) ?? { name: 'User', main: 0, drive: 0, disabled: false }
 }
