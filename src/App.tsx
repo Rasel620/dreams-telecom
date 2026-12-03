@@ -373,8 +373,8 @@ export default function App(){
     {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc }))} say={say}/>}
     {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
     {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })}/>}
-    {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
-    {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
+    {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
+    {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} say={say}/>}
@@ -758,10 +758,11 @@ function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem
     }} className="w-full bg-white text-[#222] font-extrabold tracking-wide py-4 text-[16px] shadow-[0_-2px_10px_rgba(0,0,0,0.12)]">Submit Request</button>
   </div>
 }
-function ShopPage({shop, setShop, tally, setTally, say}:{shop:string; setShop:(s:string)=>void; tally:any[]; setTally:(t:any[])=>void; say:(m:string)=>void}){
+function ShopPage({shop, setShop, tally, setTally, say, userName, userPhone}:{shop:string; setShop:(s:string)=>void; tally:any[]; setTally:(t:any[])=>void; say:(m:string)=>void; userName:string; userPhone:string}){
   const [name,setName]=useState(shop); const [c,setC]=useState(''); const [amt,setAmt]=useState(''); const [note,setNote]=useState('')
   const total = tally.reduce((s:number,t:any)=>s+t.amount,0)
-  return <div><div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm"><Logo size={40}/><div><div className="text-[#2f80ed] font-semibold">{DEMO_PHONE}</div><div className="text-sm">{shop||'Demo'}</div></div></div>
+  const headTitle = shop || userName || userPhone
+  return <div><div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm"><Logo size={40}/><div><div className="text-[#2f80ed] font-semibold">{headTitle}</div>{headTitle!==userPhone && <div className="text-sm">{userPhone}</div>}</div></div>
     {!shop ? <div className="p-4"><label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.cart}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Shop/Establishment Name" className="flex-1 min-w-0"/></label>
     <button onClick={()=>{ if(!name.trim()){say('Enter shop name'); return} setShop(name.trim())}} className="block mx-auto mt-5 bg-white shadow rounded-xl px-16 py-3.5 font-bold" style={{color:G}}>Confirm</button></div>
     : <div className="p-3 space-y-3"><div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold text-lg">{shop}</div><div className="text-sm text-gray-500">Tally / Khata • Total due: <b className={total>=0?'text-red-500':'text-green-600'}>৳{total}</b></div>
@@ -814,10 +815,19 @@ function TransferPage({back, bal, done}:{back:()=>void; bal:Bal; done:(amt:numbe
   <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
   <button onClick={()=>{ if(amt&&+amt>0) done(+amt,from)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Transfer</button></div></div>
 }
+const PRIVACY_POLICY_BN: string[] = [
+  'DreamsTelecom ব্যবহার করার সময় আপনার কোন তথ্য কীভাবে রাখা হয়, তা এখানে সহজভাবে বলা হলো।',
+  'যা যা সংরক্ষণ করা হয়: আপনার নাম, মোবাইল নম্বর, আপনার balance, আর আপনি যেসব request পাঠান তার বিবরণ ও ইতিহাস (history)।',
+  'এই তথ্য একটি নিরাপদ cloud database-এ রাখা হয়, যাতে আপনি যেকোনো ফোন বা browser থেকে login করে নিজের হিসাব দেখতে পারেন। তথ্য শুধু আপনার phone-এর browser-এ থাকে না।',
+  'আপনার login password একটি নিরাপদ login ব্যবস্থার মাধ্যমে যাচাই করা হয় — password টি কেউ দেখতে পারে না, সেবা পরিচালনাকারীও না। আপনার transaction PIN শুধু একমুখী hash আকারে রাখা হয়, তাই আসল PIN কারো পক্ষে জানা সম্ভব নয়।',
+  'প্রতিটি request সেবা পরিচালনাকারী নিজে হাতে সম্পন্ন করেন। তাই আপনার balance ও request-এর তথ্য তিনি দেখতে পারেন — সেবা দেওয়ার জন্যই এটি দরকার।',
+  'আপনার তথ্য কখনো কারো কাছে বিক্রি করা হয় না।',
+  'আপনি চাইলে যেকোনো সময় আপনার account ও সব তথ্য মুছে ফেলতে বলতে পারেন। এজন্য Helpline-এ যোগাযোগ করুন — আপনার অনুরোধ অনুযায়ী account মুছে দেওয়া হবে।'
+]
 function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn}:{title:string; back:()=>void; say:(m:string)=>void; logout:()=>void; bal:Bal; phone:string; verifyPinFn:(pin:string)=>Promise<boolean>; setPinFn:(pin:string)=>Promise<void>}){
   const [v,setV]=useState('')
   const [curPin,setCurPin]=useState(''); const [newPin,setNewPin]=useState(''); const [busy,setBusy]=useState(false)
-  const info:Record<string,string>={ 'Membership':'Your plan: GOLD (Demo). Membership benefits and upgrade options will appear here.','My Device':'Device: Android (this browser) • Demo device ID: DT-DEMO-001','Device lock':'Device lock is OFF (demo). Toggle in a real build would lock this account to one device.','Seller/Vendor':'Seller/Vendor panel (demo). Apply to become a vendor from here.','Two Step':'Two-step verification is OFF (demo).','Api key':'Your demo API key: dt_demo_xxxxxxxxxxxx — never share a real key publicly.','Blood Donate':'Blood Donate (demo): register as a donor or search donors by group.','Language':'Language: English / বাংলা — demo toggle below.','Refer':'Your demo referral code: DREAMS2026. Share it with friends.','Share':'Share DreamsTelecom with friends (demo).','Complain':'Write your complain below and submit (demo — saved locally).','Privacy Policy':'DreamsTelecom demo privacy policy: this prototype stores data only in your browser localStorage. No data is sent anywhere.','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Withdrawal':'Coins: 0 • Withdrawal (demo). Minimum withdrawal rules would apply in the real app.','Notification':'See the Notice page for the latest announcement.','Change Pin':'Change your 4-digit transaction PIN.','Change Password':'To change your login password, please contact the helpline.'}
+  const info:Record<string,string>={ 'Membership':'Your plan: GOLD (Demo). Membership benefits and upgrade options will appear here.','My Device':'Device: Android (this browser) • Demo device ID: DT-DEMO-001','Device lock':'Device lock is OFF (demo). Toggle in a real build would lock this account to one device.','Seller/Vendor':'Seller/Vendor panel (demo). Apply to become a vendor from here.','Two Step':'Two-step verification is OFF (demo).','Api key':'Your demo API key: dt_demo_xxxxxxxxxxxx — never share a real key publicly.','Blood Donate':'Blood Donate (demo): register as a donor or search donors by group.','Language':'Language: English / বাংলা — demo toggle below.','Refer':'Your demo referral code: DREAMS2026. Share it with friends.','Share':'Share DreamsTelecom with friends (demo).','Complain':'Write your complain below and submit (demo — saved locally).','My shop History':'Your shop / tally history appears in the Tally tab.','Live recharge':'Live recharge is the Recharge tab — pick an operator and send a topup request. It stays Pending until processed.','Withdrawal':'Coins: 0 • Withdrawal (demo). Minimum withdrawal rules would apply in the real app.','Notification':'See the Notice page for the latest announcement.','Change Pin':'Change your 4-digit transaction PIN.','Change Password':'To change your login password, please contact the helpline.'}
   const savePin = async ()=>{
     if(busy) return
     if(!/^\d{4}$/.test(curPin)){ say('Enter your current 4-digit PIN'); return }
@@ -831,7 +841,9 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
     setBusy(false)
   }
   return <div><Head title={title||'Details'} back={back}/><div className="m-3 bg-white rounded-2xl shadow-sm p-5 space-y-4">
-    <p className="text-gray-700 leading-relaxed">{info[title]||'This is a demo detail page for '+title+'.'}</p>
+    {title==='Privacy Policy'
+      ? <div className="space-y-3">{PRIVACY_POLICY_BN.map((para,i)=><p key={i} className="text-gray-700 leading-relaxed">{para}</p>)}</div>
+      : <p className="text-gray-700 leading-relaxed">{info[title]||'This is a demo detail page for '+title+'.'}</p>}
     {title==='Change Pin' && <><input value={curPin} onChange={e=>setCurPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="Current PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><input value={newPin} onChange={e=>setNewPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" placeholder="New PIN (4 digits)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/><button onClick={savePin} disabled={busy} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-60">{busy?'Saving…':'Save'}</button></>}
     {title==='Complain' && <><textarea value={v} onChange={e=>setV(e.target.value)} placeholder="Write your complain…" className="w-full border border-gray-300 rounded-xl px-4 py-3" rows={4}/><button onClick={()=>say('Complain submitted (demo)')} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">Submit</button></>}
     {title==='Language' && <div className="flex gap-2"><button onClick={()=>say('Language: English')} style={{background:G}} className="flex-1 text-white font-bold rounded-xl py-3">English</button><button onClick={()=>say('ভাষা: বাংলা (demo)')} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">বাংলা</button></div>}
