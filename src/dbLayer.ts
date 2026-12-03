@@ -577,15 +577,15 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
 // ── Managed catalogue ────────────────────────────────────────────────────────
 // Collections (the staff app mirrors these EXACT field names):
 //   operators/{slug}   { name, logoKey, active, order }
-//   offers/{id}        { op, title, price, validity, category?, active, order }  (Regular)
-//   drivePacks/{id}    { op, title, price, validity, category?, active, order }  (Drive)
+//   offers/{id}        { op, title, price, discount, validity, category?, active, order }  (Regular)
+//   drivePacks/{id}    { op, title, price, discount, validity, category?, active, order }  (Drive)
 //   billers/{id}       { op, title, active, order }
 //   payMethods/{slug}  { name, number, active, order }  (number = the receiving
 //                        number users send money to; '' = not set yet)
 //   banners/{id}       { text, bg, active, order }
 
 export type OperatorItem = { slug: string; name: string; logoKey: string; active: boolean; order: number }
-export type OfferItem = { id: number; op: string; title: string; price: number; validity: string; category?: string; active: boolean; order: number }
+export type OfferItem = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; active: boolean; order: number }
 export type BillerItem = { id: number; op: string; title: string; active: boolean; order: number }
 export type PayMethodItem = { slug: string; name: string; number: string; active: boolean; order: number }
 export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
@@ -601,16 +601,16 @@ export const BUILTIN_OPERATORS: OperatorItem[] = OPERATOR_NAMES.map((name, i) =>
   order: i,
 }))
 export const BUILTIN_OFFERS: OfferItem[] = [
-  { id: 1, op: 'GP', title: '30GB + 500 min Combo', price: 498, validity: '30 days', category: 'Combo', active: true, order: 0 },
-  { id: 2, op: 'Robi', title: '20GB Internet Pack', price: 299, validity: '28 days', category: 'Internet', active: true, order: 1 },
-  { id: 3, op: 'Airtel', title: '15GB + 300 min', price: 348, validity: '30 days', category: 'Combo', active: true, order: 2 },
-  { id: 4, op: 'Banglalink', title: '40GB Mega Pack', price: 599, validity: '30 days', category: 'Internet', active: true, order: 3 },
+  { id: 1, op: 'GP', title: '30GB + 500 min Combo', price: 498, discount: 0, validity: '30 days', category: 'Combo', active: true, order: 0 },
+  { id: 2, op: 'Robi', title: '20GB Internet Pack', price: 299, discount: 0, validity: '28 days', category: 'Internet', active: true, order: 1 },
+  { id: 3, op: 'Airtel', title: '15GB + 300 min', price: 348, discount: 0, validity: '30 days', category: 'Combo', active: true, order: 2 },
+  { id: 4, op: 'Banglalink', title: '40GB Mega Pack', price: 599, discount: 0, validity: '30 days', category: 'Internet', active: true, order: 3 },
 ]
 export const BUILTIN_DRIVE: OfferItem[] = [
-  { id: 5, op: 'GP', title: 'Drive: 50GB Special', price: 648, validity: '30 days', category: 'Internet', active: true, order: 0 },
-  { id: 6, op: 'Robi', title: 'Drive: 25GB + 600 min', price: 448, validity: '30 days', category: 'Combo', active: true, order: 1 },
-  { id: 7, op: 'Teletalk', title: '10GB Student Pack', price: 149, validity: '15 days', category: 'Internet', active: true, order: 2 },
-  { id: 8, op: 'Skitto', title: 'Drive: 12GB Social', price: 199, validity: '30 days', category: 'Internet', active: true, order: 3 },
+  { id: 5, op: 'GP', title: 'Drive: 50GB Special', price: 648, discount: 0, validity: '30 days', category: 'Internet', active: true, order: 0 },
+  { id: 6, op: 'Robi', title: 'Drive: 25GB + 600 min', price: 448, discount: 0, validity: '30 days', category: 'Combo', active: true, order: 1 },
+  { id: 7, op: 'Teletalk', title: '10GB Student Pack', price: 149, discount: 0, validity: '15 days', category: 'Internet', active: true, order: 2 },
+  { id: 8, op: 'Skitto', title: 'Drive: 12GB Social', price: 199, discount: 0, validity: '30 days', category: 'Internet', active: true, order: 3 },
 ]
 export const BUILTIN_BILLERS: BillerItem[] = [
   { id: 1, op: 'Electricity', title: 'Palli Bidyut Bill Pay', active: true, order: 0 },
@@ -643,11 +643,11 @@ export function subscribeOperators(cb: (items: OperatorItem[]) => void, onErr: (
 }
 export function subscribeOffers(cb: (items: OfferItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<OfferItem>('offers', BUILTIN_OFFERS,
-    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', category: (d.category as string) || undefined, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, discount: (d.discount as number) ?? 0, validity: (d.validity as string) ?? '', category: (d.category as string) || undefined, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribeDrivePacks(cb: (items: OfferItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<OfferItem>('drivePacks', BUILTIN_DRIVE,
-    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, validity: (d.validity as string) ?? '', category: (d.category as string) || undefined, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', price: (d.price as number) ?? 0, discount: (d.discount as number) ?? 0, validity: (d.validity as string) ?? '', category: (d.category as string) || undefined, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribeBillers(cb: (items: BillerItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<BillerItem>('billers', BUILTIN_BILLERS,
@@ -668,8 +668,8 @@ export async function ensureCatalogSeed(): Promise<void> {
   if (!isFirebaseReady || !db) return
   const jobs: { col: string; docs: { id: string; data: Record<string, unknown> }[] }[] = [
     { col: 'operators', docs: BUILTIN_OPERATORS.map(o => ({ id: o.slug, data: { name: o.name, logoKey: o.logoKey, active: o.active, order: o.order } })) },
-    { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
-    { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
+    { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, discount: o.discount ?? 0, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
+    { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, discount: o.discount ?? 0, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
     { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, active: b.active, order: b.order } })) },
     { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, number: p.number, active: p.active, order: p.order } })) },
     { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },

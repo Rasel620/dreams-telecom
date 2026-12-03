@@ -20,13 +20,16 @@ const availDrive = (b: Bal) => b.drive - (b.holdDrive ?? 0)
  *  and returns to the balance if the request is rejected. */
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
 type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean; target?: string; operator?: string }
-type Offer = { id: number; op: string; title: string; price: number; validity: string; category?: string; kind: string }
+type Offer = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; kind: string }
 type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
 type UserT = { name: string; mobile: string }
 type Stage = 'boot' | 'login' | 'devicePin' | 'changePin' | 'app'
 
-const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, validity: o.validity, category: o.category, kind })
+const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, title: o.title, price: o.price, discount: o.discount ?? 0, validity: o.validity, category: o.category, kind })
+
+/** What the user actually pays for an offer: price minus discount, never below 0. */
+const effPrice = (o: { price: number; discount?: number }) => Math.max(0, o.price - (o.discount ?? 0))
 
 /** '2026-12' (a month input's value) → 'December 2026' for request details. */
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
@@ -280,10 +283,12 @@ export default function App(){
     if(!v.ok){ setNumGateError(v.error); return }
     const g = numGate; const num = v.number
     setNumGate(null); setNumGateValue(''); setNumGateError('')
-    requirePin(`Buy ${g.offer.title} for ${num} — ৳${g.offer.price}`, ()=>{
+    const eff = effPrice(g.offer)
+    const breakdown = (g.offer.discount ?? 0) > 0 ? ` • Price ৳${g.offer.price} − Discount ৳${g.offer.discount}` : ''
+    requirePin(`Buy ${g.offer.title} for ${num} — ৳${eff}`, ()=>{
       const v2 = validateTargetNumber(num, g.offer.op)
       if(!v2.ok){ say(v2.error); return }
-      submitRequest({ type: g.type, title: g.offer.title, detail: `${num} • ${g.offer.op} • ${g.offer.validity} • ৳${g.offer.price}`, amount: g.offer.price, kind: g.kind, target: num, operator: g.offer.op })
+      submitRequest({ type: g.type, title: g.offer.title, detail: `${num} • ${g.offer.op} • ${g.offer.validity} • ৳${eff}${breakdown}`, amount: eff, kind: g.kind, target: num, operator: g.offer.op })
     })
   }
 
@@ -421,7 +426,7 @@ export default function App(){
     {numGate && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>setNumGate(null)}/>
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
         <h2 className="font-bold text-lg">মোবাইল নম্বর দিন</h2>
-        <p className="text-sm text-gray-600">{numGate.offer.title} — <b>{numGate.offer.op}</b> • ৳{numGate.offer.price}<br/>যে নম্বরে প্যাকটি পাঠাতে চান সেটি দিন। নম্বরটি {numGate.offer.op}-এর হতে হবে।</p>
+        <p className="text-sm text-gray-600">{numGate.offer.title} — <b>{numGate.offer.op}</b> • ৳{effPrice(numGate.offer)}{(numGate.offer.discount ?? 0) > 0 && <span className="text-gray-400"> (Price ৳{numGate.offer.price} − Discount ৳{numGate.offer.discount})</span>}<br/>যে নম্বরে প্যাকটি পাঠাতে চান সেটি দিন। নম্বরটি {numGate.offer.op}-এর হতে হবে।</p>
         <div className="flex gap-2 items-center"><input value={numGateValue} onChange={e=>setNumGateValue(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={(n)=>{ setNumGateValue(n); setNumGateError('') }} unavailable={()=>{ if(contacts.length){ setContactPick({ apply:(n)=>{ setNumGateValue(n); setNumGateError('') } }) } else setNumGateError('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
         {!!numGateError && <p className="text-red-600 text-sm font-semibold">{numGateError}</p>}
         <button onClick={confirmNumGate} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3">চালিয়ে যান</button>
@@ -682,7 +687,7 @@ function OfferList({title, offers, back, bal, buy, useDrive}:{title:string; offe
     <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
-    <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex justify-between gap-3"><div className="min-w-0"><div className="font-bold">{o.title}</div><div className="text-sm text-gray-500">{o.op} • Validity {o.validity}</div></div><div className="text-right shrink-0"><div className="font-extrabold" style={{color:G}}>৳{o.price}</div><button onClick={()=>buy(o)} style={{background:G}} className="text-white text-sm font-bold px-4 py-1.5 rounded-full mt-1">Request</button></div></div>)}</div></div>
+    <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex justify-between gap-3"><div className="min-w-0"><div className="font-bold">{o.title}</div><div className="text-sm text-gray-500">{o.op} • Validity {o.validity}</div></div><div className="text-right shrink-0"><div className="font-extrabold" style={{color:G}}>৳{effPrice(o)}</div><button onClick={()=>buy(o)} style={{background:G}} className="text-white text-sm font-bold px-4 py-1.5 rounded-full mt-1">Request</button></div></div>)}</div></div>
 }
 /** Operator-first step for Drive / Regular Offer: shows only the operators
  *  that actually have at least one active pack/offer, so the user picks an
@@ -718,13 +723,18 @@ function OfferChooser({title, operators, items, back, pick}:{title:string; opera
 /** One operator's Drive packs / Regular Offers: a search box (matches
  *  title, operator, validity, price and category text, so "30GB",
  *  "মিনিট" or "500" style queries work), category filter tabs when the
- *  list has categories, and cards with the operator logo at the left,
- *  title, price line, validity, an optional category chip, and a green
- *  Buy button that starts the usual number-entry → prefix validation →
- *  PIN → hold purchase flow. */
+ *  list has categories, and reference-style cards: a "discount: ৳X"
+ *  badge at the top-right (muted when 0), the operator logo at the left,
+ *  title, an orange price line, an optional category chip, a
+ *  green-outline "buy ৳{effective}" button (effective = price −
+ *  discount — that is what gets charged), a bottom row with clock +
+ *  validity, and an expand chevron revealing the full details. Buy
+ *  starts the usual number-entry → prefix validation → PIN → hold
+ *  purchase flow. */
 function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDrive}:{title:string; op:string; operators:OperatorItem[]; offers:Offer[]; back:()=>void; bal:Bal; buy:(o:Offer)=>void; useDrive?:boolean}){
   const [q,setQ]=useState('')
   const [cat,setCat]=useState('All')
+  const [openId,setOpenId]=useState<number|null>(null)
   const cats = Array.from(new Set(offers.map(o=>o.category).filter((c): c is string => !!c)))
   const needle = q.trim().toLowerCase()
   const list=offers.filter(o=>{
@@ -740,16 +750,31 @@ function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDri
     {cats.length>0 && <div className="flex gap-1.5 px-3 pt-2.5 overflow-x-auto no-scrollbar">{['All',...cats].map(c=><button key={c} onClick={()=>setCat(c)} className={tabCls(cat===c)} style={cat===c?{background:G}:{}}>{c}</button>)}</div>}
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
     {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
-    <div className="p-3 space-y-2.5">{list.map(o=><div key={o.id} className="bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 flex items-center gap-3">
-      <span className="w-11 h-11 shrink-0 rounded-full bg-gray-50 border border-gray-100 flex items-center justify-center overflow-hidden">{logo ? <img src={logo} alt={op} className="max-w-[80%] max-h-[80%] object-contain"/> : <span className="font-extrabold text-sm" style={{color:G}}>{op.slice(0,2).toUpperCase()}</span>}</span>
-      <div className="flex-1 min-w-0">
-        <div className="font-bold leading-snug">{o.title}</div>
-        <div className="text-sm text-gray-500">price: ৳{o.price}</div>
-        {!!o.validity && <div className="text-[13px] text-gray-500 flex items-center gap-1 mt-0.5"><I d={P.clock} size={14} color="#9ca3af"/><span>মেয়াদ: {o.validity}</span></div>}
-        {!!o.category && <span className="inline-block mt-1.5 text-[11px] font-bold px-2 py-0.5 rounded-full bg-green-50 text-green-700 border border-green-200">{o.category}</span>}
+    <div className="p-3 space-y-2.5">{list.map(o=>{ const eff=effPrice(o); const disc=o.discount ?? 0; const open=openId===o.id; return <div key={o.id} className="relative overflow-hidden bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 pt-6">
+      <span className={`absolute top-0 right-0 text-[11px] font-bold px-2.5 py-1 rounded-bl-xl ${disc>0?'text-white':'bg-gray-100 text-gray-400'}`} style={disc>0?{background:'#8f97e8'}:{}}>discount: ৳{disc}</span>
+      <div className="flex items-center gap-3">
+        <span className="w-12 h-12 shrink-0 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-center overflow-hidden">{logo ? <img src={logo} alt={op} className="max-w-[82%] max-h-[82%] object-contain"/> : <span className="font-extrabold text-sm" style={{color:G}}>{op.slice(0,2).toUpperCase()}</span>}</span>
+        <div className="flex-1 min-w-0">
+          <div className="font-bold leading-snug">{o.title}</div>
+          <div className="text-sm font-semibold text-orange-500">price: ৳{o.price}</div>
+          {!!o.category && <span className="inline-block mt-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white" style={{background:'#8f97e8'}}>{o.category}</span>}
+        </div>
+        <button onClick={()=>buy(o)} className="shrink-0 font-bold px-4 py-2.5 rounded-xl border-2 bg-white active:scale-95" style={{borderColor:G, color:G}}>buy ৳{eff}</button>
       </div>
-      <button onClick={()=>buy(o)} style={{background:G}} className="shrink-0 text-white font-bold px-4 py-2.5 rounded-full shadow-sm active:scale-95">Buy ৳{o.price}</button>
-    </div>)}</div></div>
+      <div className="flex items-center gap-1.5 mt-3">
+        <I d={P.clock} size={16} color={G}/><span className="text-[13px] font-semibold" style={{color:G}}>{o.validity || '—'}</span>
+        <span className="flex-1"/>
+        <button onClick={()=>setOpenId(open?null:o.id)} aria-label="Toggle details" className="w-8 h-8 -my-1 flex items-center justify-center text-gray-400 text-lg leading-none">{open?'∧':'∨'}</button>
+      </div>
+      {open && <div className="mt-2 pt-2.5 border-t border-gray-100 text-sm text-gray-600 space-y-1">
+        <div className="font-semibold text-gray-800">{o.title}</div>
+        <div>Operator: {o.op}{o.category?` • ${o.category}`:''}</div>
+        <div>মেয়াদ: {o.validity || '—'}</div>
+        {disc>0
+          ? <div>Price ৳{o.price} − Discount ৳{disc} = <b style={{color:G}}>৳{eff}</b></div>
+          : <div>Price: <b style={{color:G}}>৳{o.price}</b></div>}
+      </div>}
+    </div>})}</div></div>
 }
 function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string,extra:{month:string;meterType:string;smsNumber:string})=>void; say:(m:string)=>void; billers:BillerItem[]}){
   const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
@@ -1013,7 +1038,7 @@ function SearchPage({query, setQuery, hist, buyOffer, back, offers: allOffers}:{
     <button onClick={back} className="m-3 text-sm text-gray-500 underline">← পেছনে</button>
     {(!needle) && <p className="text-center text-gray-400 pt-16 text-xl">Offer ও history খুঁজতে লিখুন</p>}
     {empty && <p className="text-center pt-24 text-[32px]">কিছু পাওয়া যায়নি</p>}
-    {!!needle && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>buyOffer(o)} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{o.price} • {o.validity}{o.category?` • ${o.category}`:''}</div></button>)}</div>}
+    {!!needle && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>buyOffer(o)} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{effPrice(o)} • {o.validity}{o.category?` • ${o.category}`:''}</div></button>)}</div>}
     {!!needle && hs.length>0 && <div className="mt-3"><HistList hist={hs}/></div>}
   </div>
 }
