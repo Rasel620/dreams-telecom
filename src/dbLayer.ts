@@ -6,7 +6,10 @@
 //
 //   Firestore collections:
 //     users/{phone}        doc id = mobile number.
-//                          Fields: name, mobile, main, drive, uid, pinHash, disabled, mustChangePin.
+//                          Fields: name, mobile, main, drive, holdMain, holdDrive, uid, pinHash, disabled, mustChangePin.
+//                          holdMain / holdDrive = amounts held by Pending
+//                          spending requests; spendable = main − holdMain
+//                          (resp. drive − holdDrive). Missing hold = 0.
 //                          → Balances live as the `main` / `drive` numeric
 //                            FIELDS on the user doc (this is the ONE chosen
 //                            balance model — there is no separate balances
@@ -32,7 +35,7 @@
 // and writes via createRequest / setBalance / registerUser. In fallback mode
 // Local fallback mirrors Firestore behaviour using localStorage.
 // ─────────────────────────────────────────────────────────────────────────────
-import { collection, doc, getDoc, getDocs, onSnapshot, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, onSnapshot, query, runTransaction, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore'
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, type User } from 'firebase/auth'
 import { auth, db, isFirebaseReady } from './firebase'
 import { OPERATOR_LOGOS } from './operatorLogos'
@@ -41,10 +44,14 @@ export type { User }
 
 export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 export type NoticeT = { id: number; title: string; text: string; date: string }
 export type UserT = { name: string; mobile: string }
-export type UserDoc = { name: string; mobile?: string; main: number; drive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; lastLogin?: { at: string; deviceId: string } }
+export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; lastLogin?: { at: string; deviceId: string } }
+
+/** Bangla message shown when a spending request exceeds the available
+ *  (un-held) balance. The transaction aborts with this exact message. */
+export const INSUFFICIENT_BALANCE_MSG = 'আপনার ব্যালেন্সে পর্যাপ্ত টাকা নেই — available balance কম আছে।'
 
 export function syntheticEmail(phone: string): string { return phone + '@users.dreamstelecom.app' }
 
@@ -114,11 +121,11 @@ export async function signUpUser(phone: string, name: string, password: string, 
   if (existing?.exists()) {
     // Merge into the existing (legacy) doc: attach identity + PIN only.
     // Balances are preserved untouched, and `disabled` is deliberately NOT
-    // written here — the security rules reserve that field to the admin,
-    // and a self-update touching it would be denied.
+    // written here — the security rules reserve that field to the
+    // back-office side, and a self-update touching it would be denied.
     await setDoc(ref, { name, uid: cred.user.uid, pinHash, mustChangePin: false }, { merge: true })
   } else {
-    await setDoc(ref, { name, mobile: phone, uid: cred.user.uid, pinHash, main: 0, drive: 0, disabled: false, mustChangePin: false })
+    await setDoc(ref, { name, mobile: phone, uid: cred.user.uid, pinHash, main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false, mustChangePin: false })
   }
   return cred.user
 }
@@ -193,7 +200,7 @@ export async function ensureUserProfile(phone: string, uid: string): Promise<Use
       // throwing (a throw here used to surface as a bogus "database isn't
       // reachable" banner on the login / sign-up screens).
     }
-    const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, disabled: false }
+    const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false }
     try {
       // Minimal rules-legal create (doc id = own phone, own uid, balances
       // omitted). Merge mode, so a doc the sign-up flow created in the
@@ -202,7 +209,7 @@ export async function ensureUserProfile(phone: string, uid: string): Promise<Use
     } catch { /* the sign-up flow creates the full profile; don't block login */ }
     return profile
   }
-  return lsUserDoc(phone) ?? { name: 'User', main: 0, drive: 0, disabled: false }
+  return lsUserDoc(phone) ?? { name: 'User', main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false }
 }
 
 export async function signOutUser(): Promise<void> {
@@ -216,6 +223,8 @@ function toUserDoc(data: Record<string, unknown> | undefined): UserDoc | null {
     mobile: data.mobile as string | undefined,
     main: (data.main as number) ?? 0,
     drive: (data.drive as number) ?? 0,
+    holdMain: (data.holdMain as number) ?? 0,
+    holdDrive: (data.holdDrive as number) ?? 0,
     uid: data.uid as string | undefined,
     pinHash: data.pinHash as string | undefined,
     disabled: data.disabled as boolean | undefined,
@@ -224,13 +233,15 @@ function toUserDoc(data: Record<string, unknown> | undefined): UserDoc | null {
   }
 }
 
+type LsBal = Bal & { holdMain?: number; holdDrive?: number }
+
 function lsUserDoc(phone: string): UserDoc | null {
   const u = load<UserT[]>('dt_users', []).find(x => x.mobile === phone)
-  const balances = load<Record<string, Bal> | null>('dt_balances', null)
-  const bal = balances?.[phone] ?? (phone === DEMO_PHONE ? lsBalances()[phone] : undefined)
+  const balances = load<Record<string, LsBal> | null>('dt_balances', null)
+  const bal: LsBal | undefined = balances?.[phone] ?? (phone === DEMO_PHONE ? lsBalances()[phone] : undefined)
   if (!u && !bal) return null
   const pins = load<Record<string, string>>('dt_pins', {})
-  return { name: u?.name ?? 'User', main: bal?.main ?? 0, drive: bal?.drive ?? 0, pinHash: pins[phone] }
+  return { name: u?.name ?? 'User', main: bal?.main ?? 0, drive: bal?.drive ?? 0, holdMain: bal?.holdMain ?? 0, holdDrive: bal?.holdDrive ?? 0, pinHash: pins[phone] }
 }
 
 /** One-off read of a single user doc (same shape subscribeUserDoc delivers). */
@@ -296,6 +307,56 @@ export async function createRequest(req: Req): Promise<void> {
     return
   }
   save('dt_requests', [req, ...load<Req[]>('dt_requests', [])])
+}
+
+// ── HOLD / ESCROW model ──────────────────────────────────────────────────────
+// Sending a SPENDING request (Recharge, Drive, Regular Offer, Billpay,
+// Transfer) places a hold at send time: the matching hold field on the
+// caller's own user doc (holdMain / holdDrive) grows by the amount and the
+// request doc is created in the SAME step, marked held:true with its
+// holdSource. The real main / drive fields do NOT move here — they only
+// change later, outside this app. Spendable balance is therefore
+// main − holdMain (resp. drive − holdDrive). Add Balance is money-in and
+// never goes through this path (it uses createRequest, no hold).
+// Hold source: Drive packs hold from drive; every other spending type
+// holds from main.
+export function holdSourceFor(req: Pick<Req, 'type' | 'kind'>): 'main' | 'drive' {
+  return req.type === 'Drive' ? 'drive' : 'main'
+}
+
+export async function createHeldRequest(req: Req): Promise<void> {
+  const holdSource = holdSourceFor(req)
+  const heldReq: Req = { ...req, held: true, holdSource }
+  const holdField = holdSource === 'drive' ? 'holdDrive' : 'holdMain'
+  if (isFirebaseReady && db) {
+    const userRef = doc(db, 'users', req.userPhone)
+    const reqRef = doc(db, 'requests', String(req.id))
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef)
+      if (!snap.exists()) throw new Error(INSUFFICIENT_BALANCE_MSG)
+      const data = snap.data() as Record<string, unknown>
+      const main = (data.main as number) ?? 0
+      const drive = (data.drive as number) ?? 0
+      const holdMain = (data.holdMain as number) ?? 0
+      const holdDrive = (data.holdDrive as number) ?? 0
+      const available = holdSource === 'drive' ? drive - holdDrive : main - holdMain
+      if (req.amount > available) throw new Error(INSUFFICIENT_BALANCE_MSG)
+      tx.update(userRef, { [holdField]: (holdSource === 'drive' ? holdDrive : holdMain) + req.amount })
+      tx.set(reqRef, heldReq)
+    })
+    return
+  }
+  // localStorage fallback: mirror the same hold logic against local state.
+  const all = load<Record<string, LsBal>>('dt_balances', lsBalances() as Record<string, LsBal>)
+  const cur: LsBal = all[req.userPhone] ?? { main: 0, drive: 0, holdMain: 0, holdDrive: 0 }
+  const available = holdSource === 'drive' ? cur.drive - (cur.holdDrive ?? 0) : cur.main - (cur.holdMain ?? 0)
+  if (req.amount > available) throw new Error(INSUFFICIENT_BALANCE_MSG)
+  if (holdSource === 'drive') cur.holdDrive = (cur.holdDrive ?? 0) + req.amount
+  else cur.holdMain = (cur.holdMain ?? 0) + req.amount
+  all[req.userPhone] = cur
+  save('dt_balances', all)
+  if (req.userPhone === DEMO_PHONE) save('dt_balance', { main: cur.main, drive: cur.drive })
+  save('dt_requests', [heldReq, ...load<Req[]>('dt_requests', [])])
 }
 
 // ── Notices ──────────────────────────────────────────────────────────────────
