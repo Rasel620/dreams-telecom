@@ -41,7 +41,7 @@ export type { User }
 
 export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 export type NoticeT = { id: number; title: string; text: string; date: string }
 export type UserT = { name: string; mobile: string }
 export type UserDoc = { name: string; mobile?: string; main: number; drive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; lastLogin?: { at: string; deviceId: string } }
@@ -363,13 +363,14 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
 //   offers/{id}        { op, title, price, validity, active, order }  (Regular)
 //   drivePacks/{id}    { op, title, price, validity, active, order }  (Drive)
 //   billers/{id}       { op, title, active, order }
-//   payMethods/{slug}  { name, active, order }
+//   payMethods/{slug}  { name, number, active, order }  (number = the receiving
+//                        number users send money to; '' = not set yet)
 //   banners/{id}       { text, bg, active, order }
 
 export type OperatorItem = { slug: string; name: string; logoKey: string; active: boolean; order: number }
 export type OfferItem = { id: number; op: string; title: string; price: number; validity: string; active: boolean; order: number }
 export type BillerItem = { id: number; op: string; title: string; active: boolean; order: number }
-export type PayMethodItem = { slug: string; name: string; active: boolean; order: number }
+export type PayMethodItem = { slug: string; name: string; number: string; active: boolean; order: number }
 export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
 
 const slugify = (s: string) => s.toLowerCase().replace(/\+/g, '-').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
@@ -401,7 +402,7 @@ export const BUILTIN_BILLERS: BillerItem[] = [
   { id: 4, op: 'Internet', title: 'Broadband Bill Pay', active: true, order: 3 },
 ]
 const PAYMETHOD_NAMES = ['Rocket Personal', 'Nagad Personal', 'Upay Personal', 'bKash Personal', 'bKash Agent', 'Nagad Agent', 'Rocket Agent', 'Bangla QR', 'Cellfin', 'bKash Manual', 'Islami Bank', 'DBBL']
-export const BUILTIN_PAYMETHODS: PayMethodItem[] = PAYMETHOD_NAMES.map((name, i) => ({ slug: slugify(name), name, active: true, order: i }))
+export const BUILTIN_PAYMETHODS: PayMethodItem[] = PAYMETHOD_NAMES.map((name, i) => ({ slug: slugify(name), name, number: '', active: true, order: i }))
 export const BUILTIN_BANNERS: BannerItem[] = [
   { id: 1, text: 'LOADING...', bg: '#0a1f0a', active: true, order: 0 },
   { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', active: true, order: 1 },
@@ -438,7 +439,7 @@ export function subscribeBillers(cb: (items: BillerItem[]) => void, onErr: (e: E
 }
 export function subscribePayMethods(cb: (items: PayMethodItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<PayMethodItem>('payMethods', BUILTIN_PAYMETHODS,
-    (id, d) => ({ slug: id, name: (d.name as string) ?? id, active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ slug: id, name: (d.name as string) ?? id, number: (d.number as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribeBanners(cb: (items: BannerItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<BannerItem>('banners', BUILTIN_BANNERS,
@@ -454,7 +455,7 @@ export async function ensureCatalogSeed(): Promise<void> {
     { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, active: o.active, order: o.order } })) },
     { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, validity: o.validity, active: o.active, order: o.order } })) },
     { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, active: b.active, order: b.order } })) },
-    { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, active: p.active, order: p.order } })) },
+    { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, number: p.number, active: p.active, order: p.order } })) },
     { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },
   ]
   for (const job of jobs) {

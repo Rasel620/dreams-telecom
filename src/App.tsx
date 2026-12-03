@@ -15,7 +15,7 @@ type Bal = { main: number; drive: number }
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
 type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus }
 type Offer = { id: number; op: string; title: string; price: number; validity: string; kind: string }
-type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
 type UserT = { name: string; mobile: string }
 type Stage = 'boot' | 'login' | 'devicePin' | 'changePin' | 'app'
@@ -84,7 +84,7 @@ export default function App(){
   const [toast, setToast] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [detail, setDetail] = useState('')
-  const [payMethod, setPayMethod] = useState('')
+  const [payMethodItem, setPayMethodItem] = useState<PayMethodItem|null>(null)
   const [operator, setOperator] = useState('')
   const [query, setQuery] = useState('')
   const [slide, setSlide] = useState(0)
@@ -176,14 +176,17 @@ export default function App(){
     }catch(e){ console.error(e); setPinGateError('Could not verify PIN. Please try again.'); setPinGateBusy(false) }
   }
 
-  const submitRequest = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
-    if(dbError){ say(DB_ERROR_MSG); return }
+  const submitRequestQuiet = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>): Promise<boolean>=>{
+    if(dbError){ say(DB_ERROR_MSG); return false }
     const req: Req = { ...r, id: Date.now(), userPhone: phone, status: 'Pending', date: nowStr(), ts: Date.now() }
     try{
       await createRequest(req)
       if(!isFirebaseReady) setRequests(prev=>[req,...prev])
-      go('success')
-    }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG) }
+      return true
+    }catch(e){ console.error(e); setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG); return false }
+  }
+  const submitRequest = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
+    if(await submitRequestQuiet(r)) go('success')
   }
 
   const handleLogin = async (m:string, pw:string): Promise<string|null>=>{
@@ -284,8 +287,8 @@ export default function App(){
     {route==='offers' && <OfferList title="Regular offer" offers={regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer'))} back={()=>go('home','home')} bal={bal} buy={(o)=>requirePin(`Buy ${o.title} for ৳${o.price}`, ()=>submitRequest({ type:'Regular Offer', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'main', operator:o.op }))} />}
     {route==='drive' && <OfferList title="Drive" offers={driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))} back={()=>go('home','home')} bal={bal} buy={(o)=>requirePin(`Buy ${o.title} for ৳${o.price}`, ()=>submitRequest({ type:'Drive', title:o.title, detail:`${o.op} • ${o.validity} • ৳${o.price}`, amount:o.price, kind:'drive', operator:o.op }))} useDrive/>}
     {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>submitRequest({ type:'Billpay', title:t, detail:`Account ${acc} • ৳${amt}`, amount:amt, kind:'main', account:acc }))} say={say}/>}
-    {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false).map(p=>p.name)} back={()=>go('home','home')} pick={(m)=>{setPayMethod(m); go('payform')}}/>}
-    {route==='payform' && <PayForm method={payMethod} back={()=>go('addbalance')} say={say} done={(amt,sender,trxid)=>requirePin(`Add balance — ${payMethod} — ৳${amt}`, ()=>submitRequest({ type:'Add Balance', title:`Add balance — ${payMethod}`, detail:`${payMethod} • From ${sender} • TrxID ${trxid}`, amount:amt, kind:'main', credit:true, method:payMethod, sender, trxid }))}/>}
+    {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active!==false)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
+    {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })}/>}
     {route==='shop' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={(s)=>{setShop(s); say('Shop name saved')}} tally={tally} setTally={setTally} say={say}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')}/>}
@@ -487,20 +490,129 @@ function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:
     <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} pay(sel,+amt,acc)}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
   return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=><button key={b.id} onClick={()=>setSel(b.title)} className="w-full bg-white rounded-2xl shadow-sm border p-4 text-left"><div className="font-bold">{b.title}</div><div className="text-sm text-gray-500">{b.op} • Pay from main balance</div></button>)}</div></div>
 }
-function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:string)=>void; methods:string[]}){
+function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:PayMethodItem)=>void; methods:PayMethodItem[]}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
     <div className="bg-white rounded-t-3xl mt-4 overflow-hidden mx-0"><div className="bg-[#2196f3] text-white text-center py-3 font-bold text-lg">নরমাল পেমেন্ট</div>
-    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m]; return <button key={m} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5">{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m}</span></button> })}</div>
+    <div className="grid grid-cols-2 gap-y-8 gap-x-2 p-5">{methods.map(m=>{ const logo=PAYMENT_METHOD_LOGOS[m.name]; return <button key={m.slug} onClick={()=>pick(m)} className="flex flex-col items-center gap-1.5">{logo ? <span className="h-14 flex items-center justify-center bg-white"><img src={logo} alt={m.name} className="max-h-14 w-auto max-w-[130px] object-contain"/></span> : <span className="h-14 flex items-center justify-center font-extrabold text-[19px] text-[#7c3aed] text-center leading-tight px-2">{m.name}</span>}<span className="font-extrabold text-[17px] text-center leading-tight">{m.name}</span></button> })}</div>
     <button onClick={back} className="block mx-auto mb-5 text-gray-500 underline">Back</button></div></div>
 }
-function PayForm({method, back, done, say}:{method:string; back:()=>void; done:(amt:number,sender:string,trxid:string)=>void; say:(m:string)=>void}){
-  const [s,setS]=useState(''); const [a,setA]=useState(''); const [t,setT]=useState('')
-  return <div><Head title={method||'Add Balance'} back={back}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
-    <p className="text-sm text-gray-600">Send money using {method}, then submit this form. Your balance will be added after the payment is verified — you can follow the status in History.</p>
-    <input value={s} onChange={e=>setS(e.target.value)} placeholder="Sender number" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-    <input value={a} onChange={e=>setA(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-    <input value={t} onChange={e=>setT(e.target.value)} placeholder="Transaction ID (TrxID)" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-    <button onClick={()=>{ if(!s.trim()){say('Enter sender number'); return} if(!a||+a<=0){say('Enter amount'); return} if(!t.trim()){say('Enter TrxID'); return} done(+a, s.trim(), t.trim())}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Submit Request</button></div></div>
+
+// ── Add Balance step flow ────────────────────────────────────────────────────
+// Step 1: amount on a brand-coloured screen. Step 2: send-money instructions
+// in Bangla (our own wording) + Transaction ID / sender number, submitted as
+// a manual request (verified by our team — nothing is auto-verified).
+// Step 3: confirmation. Brand colours / USSD codes are facts per brand.
+type BrandInfo = { label: string; color: string; dark: string; ussd?: string }
+function brandOf(methodName: string): BrandInfo {
+  const n = methodName.toLowerCase()
+  if (n.includes('bkash')) return { label: 'bKash', color: '#e2136e', dark: '#9d0d4b', ussd: '*247#' }
+  if (n.includes('nagad')) return { label: 'Nagad', color: '#f6921e', dark: '#b45f06', ussd: '*167#' }
+  if (n.includes('rocket')) return { label: 'Rocket', color: '#8c3494', dark: '#5e2364', ussd: '*322#' }
+  if (n.includes('upay')) return { label: 'Upay', color: '#00a651', dark: '#006e35', ussd: '*268#' }
+  return { label: methodName, color: G, dark: '#007a0e' }
+}
+async function copyText(text: string, say: (m: string) => void) {
+  try { await navigator.clipboard.writeText(text); say('নম্বরটি copy হয়েছে') }
+  catch {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select()
+    try { document.execCommand('copy'); say('নম্বরটি copy হয়েছে') } catch { say('Copy হয়নি — নম্বরটি দেখে লিখে নিন') }
+    document.body.removeChild(ta)
+  }
+}
+function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem; back:()=>void; say:(m:string)=>void; goHome:()=>void; submit:(amt:number, senderNumber:string, trxId:string, done:()=>void)=>void}){
+  const brand = brandOf(method.name)
+  const logo = PAYMENT_METHOD_LOGOS[method.name]
+  const [step, setStep] = useState<'amount'|'pay'|'done'>('amount')
+  const [amt, setAmt] = useState('')
+  const [trx, setTrx] = useState('')
+  const [sender, setSender] = useState('')
+  const number = (method.number ?? '').trim()
+  const grad = `linear-gradient(165deg, ${brand.color} 0%, ${brand.dark} 100%)`
+  const logoCircle = (size: number) => <span className="rounded-full bg-white shadow-lg flex items-center justify-center overflow-hidden shrink-0" style={{width:size, height:size, border:`3px solid ${brand.color}`}}>{logo ? <img src={logo} alt={method.name} className="max-w-[78%] max-h-[78%] object-contain"/> : <span className="font-extrabold text-center leading-tight px-1" style={{color:brand.color, fontSize:size*0.2}}>{brand.label}</span>}</span>
+
+  if(step==='done'){
+    return <div className="min-h-[100dvh] -mb-[76px] bg-white flex flex-col">
+      <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
+        <span className="w-20 h-20 rounded-full flex items-center justify-center" style={{background:'#e8f9ec'}}><I d={P.check} size={44} color={G}/></span>
+        <h1 className="text-[22px] font-extrabold mt-4">Request পাঠানো হয়েছে</h1>
+        <p className="text-gray-500 mt-1">আপনার Add Balance request টি আমরা পেয়েছি।</p>
+        <div className="w-full bg-gray-50 border border-gray-200 rounded-2xl p-4 mt-5 text-left space-y-1.5 text-[15px]">
+          <div className="flex justify-between gap-3"><span className="text-gray-500">Method</span><b>{method.name}</b></div>
+          <div className="flex justify-between gap-3"><span className="text-gray-500">Amount</span><b>৳{amt}</b></div>
+          <div className="flex justify-between gap-3"><span className="text-gray-500">Transaction ID</span><b className="break-all text-right">{trx}</b></div>
+          <div className="flex justify-between gap-3"><span className="text-gray-500">Sender number</span><b>{sender}</b></div>
+        </div>
+        <p className="text-sm text-gray-500 mt-4 leading-relaxed">আমাদের টিম যাচাই করার পর আপনার main balance-এ টাকা যোগ হয়ে যাবে। ততক্ষণ request টি <b>History</b>-তে <b>Pending</b> অবস্থায় দেখতে পারবেন।</p>
+      </div>
+      <div className="p-4"><button onClick={goHome} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Home-এ ফিরুন</button></div>
+    </div>
+  }
+
+  if(step==='amount'){
+    return <div className="min-h-[100dvh] -mb-[76px] flex flex-col" style={{background:grad}}>
+      <div className="px-3 pt-3"><button onClick={back} aria-label="Back" className="text-white"><I d={P.back} size={26} color="#fff"/></button></div>
+      <div className="flex-1 flex flex-col items-center px-5 pt-2">
+        <div className="relative z-10 -mb-10">{logoCircle(104)}</div>
+        <div className="bg-white rounded-3xl shadow-xl w-full pt-14 pb-6 px-5 text-center">
+          <div className="font-extrabold text-[19px] text-[#222]">{method.name}</div>
+          <div className="font-bold text-[17px] mt-6 mb-2">Enter Amount</div>
+          <input value={amt} onChange={e=>setAmt(e.target.value.replace(/\D/g,''))} placeholder="50" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3.5 text-[17px] text-center"/>
+          <div className="flex gap-2 mt-3">{[100,200,500,1000].map(v=><button key={v} onClick={()=>setAmt(String(v))} className={`flex-1 rounded-full py-2 text-sm font-bold border ${amt===String(v)?'text-white border-transparent':'text-gray-600 border-gray-300'}`} style={amt===String(v)?{background:brand.color}:{}}>৳{v}</button>)}</div>
+          <p className="text-xs text-gray-400 mt-3">সর্বনিম্ন ৳50</p>
+          <button onClick={()=>{ if(!amt || +amt<50){ say('কমপক্ষে ৳50 লিখুন'); return } setStep('pay') }} className="w-full text-white font-bold rounded-xl py-3.5 mt-4 text-[17px] shadow" style={{background:brand.color}}>Next ➤</button>
+        </div>
+        <p className="text-white/80 text-xs mt-6">© DreamsTelecom</p>
+      </div>
+    </div>
+  }
+
+  const steps: string[] = brand.ussd ? [
+    `${brand.ussd} ডায়াল করুন, অথবা ${brand.label} অ্যাপে লগইন করুন।`,
+    `মেনু থেকে "Send Money" অপশনে যান।`,
+    number ? `প্রাপকের নম্বর হিসেবে নিচের নম্বরটি লিখুন:` : `প্রাপকের নম্বরটি এখনো সেট করা হয়নি — আগে Helpline থেকে নম্বরটি জেনে নিন।`,
+    `টাকার পরিমাণ লিখুন: ৳${amt}`,
+    `আপনার ${brand.label} PIN দিয়ে পাঠানো সম্পন্ন করুন।`,
+    `পাঠানো হয়ে গেলে একটি confirmation SMS পাবেন — সেখানকার Transaction ID টি নিচের ঘরে লিখুন।`,
+    `যে নম্বর থেকে টাকা পাঠিয়েছেন সেটিও লিখে "Submit Request" বাটনে চাপ দিন।`,
+  ] : [
+    `আপনার ব্যাংক অ্যাপ বা ইন্টারনেট ব্যাংকিং থেকে Send Money / Fund Transfer অপশনে যান।`,
+    number ? `প্রাপক হিসেবে নিচের নম্বর / অ্যাকাউন্টটি ব্যবহার করুন:` : `প্রাপকের নম্বরটি এখনো সেট করা হয়নি — আগে Helpline থেকে নম্বরটি জেনে নিন।`,
+    `টাকার পরিমাণ লিখুন: ৳${amt}`,
+    `পাঠানো শেষ হলে প্রমাণ হিসেবে Transaction ID (বা reference নম্বর) টি সংরক্ষণ করুন এবং নিচের ঘরে লিখুন।`,
+    `যে নম্বর / অ্যাকাউন্ট থেকে পাঠিয়েছেন সেটি লিখে "Submit Request" বাটনে চাপ দিন।`,
+  ]
+  return <div className="min-h-[100dvh] -mb-[76px] flex flex-col bg-[#f1f1f6]">
+    <div className="bg-white shadow-sm">
+      <div className="flex items-center gap-3 px-4 pt-3"><button onClick={()=>setStep('amount')} aria-label="Back"><I d={P.back} color="#333"/></button><span className="ml-auto">{logo ? <img src={logo} alt={method.name} className="h-9 w-auto max-w-[110px] object-contain"/> : <span className="font-extrabold" style={{color:brand.color}}>{brand.label}</span>}</span></div>
+      <div className="flex items-center gap-3 px-4 py-3 border-t-4 mt-2" style={{borderColor:brand.color}}>
+        <Logo size={44}/><span className="font-bold text-[17px]">DreamsTelecom</span><span className="ml-auto font-extrabold text-[20px]">৳{amt}</span>
+      </div>
+    </div>
+    <div className="flex-1 px-4 py-5 text-white" style={{background:grad}}>
+      <h2 className="text-center font-bold text-[18px]">Enter {brand.label} Transaction Id</h2>
+      <div className="mt-4 space-y-2.5 text-[15px] leading-relaxed">
+        {steps.map((s,i)=><p key={i} className="flex gap-2"><span className="shrink-0 font-bold">•</span><span>{s}</span></p>)}
+      </div>
+      {number
+        ? <div className="mt-4 bg-white rounded-2xl px-4 py-3 flex items-center gap-3">
+            <div className="min-w-0"><div className="text-[11px] font-bold text-gray-400 uppercase tracking-wide">Send money to</div><div className="text-[20px] font-extrabold text-[#222] tracking-wide">{number}</div></div>
+            <button onClick={()=>copyText(number, say)} className="ml-auto shrink-0 text-white text-sm font-bold px-4 py-2.5 rounded-lg" style={{background:brand.color}}>Copy</button>
+          </div>
+        : <p className="mt-4 bg-white/15 border border-white/40 rounded-xl px-3.5 py-3 text-[15px] font-semibold text-center">নম্বর পেতে Helpline-এ যোগাযোগ করুন</p>}
+      <div className="mt-5 space-y-3">
+        <input value={trx} onChange={e=>setTrx(e.target.value)} placeholder="Enter Transaction Id" className="w-full bg-white text-[#222] text-center text-[17px] font-semibold rounded-xl px-4 py-3.5 placeholder:text-gray-400 placeholder:font-normal"/>
+        <input value={sender} onChange={e=>setSender(e.target.value)} placeholder="যে নম্বর থেকে পাঠিয়েছেন (Sender number)" inputMode="tel" className="w-full bg-white text-[#222] text-center text-[16px] rounded-xl px-4 py-3.5 placeholder:text-gray-400"/>
+      </div>
+      <p className="text-white/85 text-[13px] mt-4 text-center">Submit করলেই আপনার transaction PIN চাওয়া হবে। আমাদের টিম যাচাই করে balance যোগ করে দেবে — কোনো automatic verification হয় না।</p>
+    </div>
+    <button onClick={()=>{
+      const t = trx.trim(); const s = sender.trim()
+      if(!t){ say('Transaction ID লিখুন'); return }
+      if(!s){ say('Sender number লিখুন'); return }
+      if(brand.ussd && !/^01[3-9]\d{8}$/.test(s)){ say('সঠিক sender mobile number লিখুন'); return }
+      submit(+amt, s, t, ()=>setStep('done'))
+    }} className="w-full bg-white text-[#222] font-extrabold tracking-wide py-4 text-[16px] shadow-[0_-2px_10px_rgba(0,0,0,0.12)]">Submit Request</button>
+  </div>
 }
 function ShopPage({shop, setShop, tally, setTally, say}:{shop:string; setShop:(s:string)=>void; tally:any[]; setTally:(t:any[])=>void; say:(m:string)=>void}){
   const [name,setName]=useState(shop); const [c,setC]=useState(''); const [amt,setAmt]=useState(''); const [note,setNote]=useState('')
