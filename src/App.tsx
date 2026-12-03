@@ -90,7 +90,8 @@ export default function App(){
   const [payMethods, setPayMethods] = useState<PayMethodItem[]>(BUILTIN_PAYMETHODS)
   const [banners, setBanners] = useState<BannerItem[]>(BUILTIN_BANNERS)
   const [dbError, setDbError] = useState('')
-  const [showBal, setShowBal] = useState(false)
+  const [showMain, setShowMain] = useState(false)
+  const [showDrive, setShowDrive] = useState(false)
   const [toast, setToast] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [detail, setDetail] = useState('')
@@ -339,7 +340,7 @@ export default function App(){
         <button onClick={()=>setNumGate(null)} className="w-full text-gray-500 py-1">Cancel</button>
       </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
-    {route==='home' && <Home phone={phone} bal={bal} showBal={showBal} setShowBal={setShowBal} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
+    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)}/>}
     {route==='recharge' && <RechargePage go={go} slide={slide} setSlide={setSlide} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
     {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{setOperator(op); go('topup')}}/>}
     {route==='topup' && <Topup operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
@@ -460,14 +461,14 @@ function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; open
     <button onClick={()=>go('notice')} aria-label="Notifications" className="relative"><span style={{background:G}} className="w-9 h-9 rounded-full flex items-center justify-center"><I d={P.bell} size={20} color="#fff"/></span></button>
   </div>
 }
-function BalanceCards({bal, showBal, setShowBal, go}:{bal:Bal; showBal:boolean; setShowBal:(b:boolean)=>void; go:(r:string)=>void}){
-  const cards=[{label:'Main balance', amt:availMain(bal), hold:bal.holdMain ?? 0, bg:'#1e88e5', icon:'▭'}, {label:'Drive balance', amt:availDrive(bal), hold:bal.holdDrive ?? 0, bg:'#f5a623', icon:'◆'}]
+function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:{bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; go:(r:string)=>void}){
+  const cards=[{label:'Main balance', amt:availMain(bal), hold:bal.holdMain ?? 0, bg:'#1e88e5', icon:'▭', show:showMain, toggle:()=>setShowMain(!showMain)}, {label:'Drive balance', amt:availDrive(bal), hold:bal.holdDrive ?? 0, bg:'#f5a623', icon:'◆', show:showDrive, toggle:()=>setShowDrive(!showDrive)}]
   return <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x px-3 py-3">
     {cards.map(c=><div key={c.label} className="snap-center shrink-0 w-[86%] rounded-2xl text-white shadow-md overflow-hidden" style={{background:c.bg}}>
       <div className="p-4 pb-2"><div className="text-2xl opacity-90">{c.icon}</div>
-      <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{showBal? c.amt : '***'} <button onClick={()=>setShowBal(!showBal)}><I d={P.eye} size={24} color="#fff"/></button></div></div>
+      <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{c.show? c.amt : '***'} <button onClick={c.toggle}><I d={P.eye} size={24} color="#fff"/></button></div></div>
       <button onClick={()=>go('addbalance')} className="bg-white text-black font-semibold px-4 py-2 rounded-full text-[15px]">Add balance</button></div>
-      {showBal && c.hold>0 && <div className="text-[13px] opacity-95 mt-1">অপেক্ষমাণ request: ৳{c.hold}</div>}</div>
+      {c.show && c.hold>0 && <div className="text-[13px] opacity-95 mt-1">অপেক্ষমাণ request: ৳{c.hold}</div>}</div>
       <div className="flex justify-between items-end"><button onClick={()=>go('transfer')} className="bg-[#0e9f8a] px-4 py-2 flex items-center gap-2 font-semibold"><I d={P.send} size={18} color="#fff"/> Transfer</button><span className="pr-4 pb-2 text-sm opacity-90">Balance</span></div>
     </div>)}
   </div>
@@ -481,9 +482,9 @@ function HistList({hist, limit}:{hist:Hist[]; limit?:number}){
   if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">No item</p>
   return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1"><StatusChip s={h.status??'Success'}/></div></div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
 }
-function Home({phone, bal, showBal, setShowBal, hist, go, openDrawer}:{phone:string; bal:Bal; showBal:boolean; setShowBal:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void}){
+function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void}){
   return <div><TopBar phone={phone} go={go} openDrawer={openDrawer}/>
-    <BalanceCards bal={bal} showBal={showBal} setShowBal={setShowBal} go={go}/>
+    <BalanceCards bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} go={go}/>
     <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
     <QuickTiles items={['Recharge','Regular offer','Drive','Billpay']} go={go}/>
     <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg flex items-center gap-2">History <I d={P.refresh} size={20}/></h2><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">See All</button></div>
