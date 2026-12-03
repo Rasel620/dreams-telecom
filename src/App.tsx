@@ -467,7 +467,7 @@ function BalanceCards({bal, showBal, setShowBal, go}:{bal:Bal; showBal:boolean; 
       <div className="p-4 pb-2"><div className="text-2xl opacity-90">{c.icon}</div>
       <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{showBal? c.amt : '***'} <button onClick={()=>setShowBal(!showBal)}><I d={P.eye} size={24} color="#fff"/></button></div></div>
       <button onClick={()=>go('addbalance')} className="bg-white text-black font-semibold px-4 py-2 rounded-full text-[15px]">Add balance</button></div>
-      {c.hold>0 && <div className="text-[13px] opacity-95 mt-1">অপেক্ষমাণ: ৳{showBal? c.hold : '***'} (pending request-এ আটকে আছে)</div>}</div>
+      {showBal && c.hold>0 && <div className="text-[13px] opacity-95 mt-1">অপেক্ষমাণ request: ৳{c.hold}</div>}</div>
       <div className="flex justify-between items-end"><button onClick={()=>go('transfer')} className="bg-[#0e9f8a] px-4 py-2 flex items-center gap-2 font-semibold"><I d={P.send} size={18} color="#fff"/> Transfer</button><span className="pr-4 pb-2 text-sm opacity-90">Balance</span></div>
     </div>)}
   </div>
