@@ -625,6 +625,49 @@ export const BUILTIN_BANNERS: BannerItem[] = [
   { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', active: true, order: 1 },
 ]
 
+/** The fixed offer-category set, in tab display order. */
+export const OFFER_CATEGORIES = ['Internet', 'Minutes', 'Bundles', 'Call Rate', 'Combo'] as const
+export type OfferCategory = (typeof OFFER_CATEGORIES)[number]
+
+/** Normalise a stored category string to its canonical tab name
+ *  ("Bundle" → "Bundles", "internet" → "Internet", …). Empty or
+ *  unrecognised values come back undefined. */
+export function normaliseCategory(raw?: string): OfferCategory | undefined {
+  const c = (raw ?? '').trim().toLowerCase()
+  if (!c) return undefined
+  if (c === 'internet') return 'Internet'
+  if (c === 'minutes' || c === 'minute') return 'Minutes'
+  if (c === 'bundle' || c === 'bundles') return 'Bundles'
+  if (c === 'call rate' || c === 'callrate') return 'Call Rate'
+  if (c === 'combo') return 'Combo'
+  return undefined
+}
+
+const hasDataAmount = (t: string) => /\d+\s*(gb|mb)/i.test(t) || t.includes('জিবি')
+const hasDataWord = (t: string) => hasDataAmount(t) || /\b(gb|mb)\b/i.test(t) || /internet|data/i.test(t) || t.includes('ইন্টারনেট')
+const hasMinutes = (t: string) => /\bmin(ute)?s?\b/i.test(t) || t.includes('মিনিট') || t.includes('মিন')
+
+/** The category an offer / drive pack effectively belongs to: the stored
+ *  category when one is set (normalised), otherwise derived from the
+ *  title — English and Bangla wording both recognised. Priority: Combo
+ *  (says "combo"/"কম্বো", or mixes a data amount with minutes) → Call
+ *  Rate → Internet → Minutes → Bundles. Undefined when nothing matches.
+ *  This is the ONLY way categories are read (tabs, chips, search), so
+ *  offers saved before categories existed still land in a tab. */
+export function effectiveCategory(item: { title: string; category?: string }): OfferCategory | undefined {
+  const stored = normaliseCategory(item.category)
+  if (stored) return stored
+  const t = item.title ?? ''
+  const data = hasDataAmount(t)
+  const mins = hasMinutes(t)
+  if (/combo/i.test(t) || t.includes('কম্বো') || (data && mins)) return 'Combo'
+  if (/call\s*rate/i.test(t) || t.includes('কল রেট') || /rate/i.test(t)) return 'Call Rate'
+  if (hasDataWord(t)) return 'Internet'
+  if (mins) return 'Minutes'
+  if (/bundle/i.test(t) || t.includes('বান্ডেল')) return 'Bundles'
+  return undefined
+}
+
 const byOrder = (a: { order?: number }, b: { order?: number }) => (a.order ?? 0) - (b.order ?? 0)
 
 function subscribeCatalog<T extends { order?: number }>(colName: string, fallback: T[], mapDoc: (id: string, data: Record<string, unknown>) => T, cb: (items: T[]) => void, onErr: (e: Error) => void): () => void {

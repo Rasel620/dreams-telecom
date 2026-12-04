@@ -3,7 +3,7 @@ import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 import { APP_LOGO } from './appLogo'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -776,11 +776,13 @@ function OfferChooser({title, operators, items, back, pick}:{title:string; opera
 }
 /** One operator's Drive packs / Regular Offers: a search box (matches
  *  title, operator, validity, price and category text, so "30GB",
- *  "মিনিট" or "500" style queries work), category filter tabs when the
- *  list has categories, and reference-style cards: a "discount: ৳X"
- *  badge at the top-right (muted when 0), the operator logo at the left,
- *  title, an orange price line, an optional category chip, a
- *  green-outline "buy ৳{effective}" button (effective = price −
+ *  "মিনিট" or "500" style queries work), an always-visible fixed
+ *  category tab row (All · Internet · Minutes · Bundles · Call Rate ·
+ *  Combo — categories read via effectiveCategory(), which derives one
+ *  from the title when none is stored), and reference-style cards: a
+ *  "discount: ৳X" badge at the top-right (muted when 0), the operator
+ *  logo at the left, title, an orange price line, an optional category
+ *  chip, a green-outline "buy ৳{effective}" button (effective = price −
  *  discount — that is what gets charged), a bottom row with clock +
  *  validity, and an expand chevron revealing the full details. Buy
  *  starts the usual number-entry → prefix validation → PIN → hold
@@ -789,29 +791,31 @@ function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDri
   const [q,setQ]=useState('')
   const [cat,setCat]=useState('All')
   const [openId,setOpenId]=useState<number|null>(null)
-  const cats = Array.from(new Set(offers.map(o=>o.category).filter((c): c is string => !!c)))
   const needle = q.trim().toLowerCase()
   const list=offers.filter(o=>{
-    if(cat!=='All' && o.category!==cat) return false
+    const ec = effectiveCategory(o)
+    if(cat!=='All' && ec!==cat) return false
     if(!needle) return true
-    return `${o.title} ${o.op} ${o.validity} ${o.price} ${o.category ?? ''}`.toLowerCase().includes(needle)
+    return `${o.title} ${o.op} ${o.validity} ${o.price} ${ec ?? ''}`.toLowerCase().includes(needle)
   })
   const item=operators.find(o=>o.name.trim().toLowerCase()===op.trim().toLowerCase())
   const logo=(item?OPERATOR_LOGOS[item.logoKey||item.name]:undefined)||OPERATOR_LOGOS[op]
   const tabCls = (on:boolean)=>`px-3 py-1.5 rounded-full text-[13px] font-bold border whitespace-nowrap ${on?'text-white border-transparent':'bg-white border-gray-300 text-gray-600'}`
   return <div><Head title={`${title} — ${op}`} back={back}/>
     <div className="px-3 pt-3"><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search offers…" className="w-full border border-gray-300 rounded-full px-4 py-2.5 bg-white"/></div>
-    {cats.length>0 && <div className="flex gap-1.5 px-3 pt-2.5 overflow-x-auto no-scrollbar">{['All',...cats].map(c=><button key={c} onClick={()=>setCat(c)} className={tabCls(cat===c)} style={cat===c?{background:G}:{}}>{c}</button>)}</div>}
+    <div className="flex gap-1.5 px-3 pt-2.5 overflow-x-auto no-scrollbar">{['All',...OFFER_CATEGORIES].map(c=><button key={c} onClick={()=>setCat(c)} className={tabCls(cat===c)} style={cat===c?{background:G}:{}}>{c}</button>)}</div>
     <p className="px-4 text-sm text-gray-500 mt-2">{useDrive?`Drive balance: ৳${availDrive(bal)}`:`Main balance: ৳${availMain(bal)}`}</p>
-    {!list.length && <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>}
-    <div className="p-3 space-y-2.5">{list.map(o=>{ const eff=effPrice(o); const disc=o.discount ?? 0; const open=openId===o.id; return <div key={o.id} className="relative overflow-hidden bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 pt-6">
+    {!list.length && (cat!=='All' && !needle
+      ? <p className="text-center text-gray-400 py-14 text-lg">এই category-তে এখন কোনো offer নেই</p>
+      : <p className="text-center text-gray-400 py-14 text-lg">No items to display</p>)}
+    <div className="p-3 space-y-2.5">{list.map(o=>{ const eff=effPrice(o); const disc=o.discount ?? 0; const ec=effectiveCategory(o); const open=openId===o.id; return <div key={o.id} className="relative overflow-hidden bg-white rounded-2xl shadow-sm border border-gray-100 p-3.5 pt-6">
       <span className={`absolute top-0 right-0 text-[11px] font-bold px-2.5 py-1 rounded-bl-xl ${disc>0?'text-white':'bg-gray-100 text-gray-400'}`} style={disc>0?{background:'#8f97e8'}:{}}>discount: ৳{disc}</span>
       <div className="flex items-center gap-3">
         <span className="w-12 h-12 shrink-0 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-center overflow-hidden">{logo ? <img src={logo} alt={op} className="max-w-[82%] max-h-[82%] object-contain"/> : <span className="font-extrabold text-sm" style={{color:G}}>{op.slice(0,2).toUpperCase()}</span>}</span>
         <div className="flex-1 min-w-0">
           <div className="font-bold leading-snug">{o.title}</div>
           <div className="text-sm font-semibold text-orange-500">price: ৳{o.price}</div>
-          {!!o.category && <span className="inline-block mt-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white" style={{background:'#8f97e8'}}>{o.category}</span>}
+          {!!ec && <span className="inline-block mt-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white" style={{background:'#8f97e8'}}>{ec}</span>}
         </div>
         <button onClick={()=>buy(o)} className="shrink-0 font-bold px-4 py-2.5 rounded-xl border-2 bg-white active:scale-95" style={{borderColor:G, color:G}}>buy ৳{eff}</button>
       </div>
@@ -822,7 +826,7 @@ function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDri
       </div>
       {open && <div className="mt-2 pt-2.5 border-t border-gray-100 text-sm text-gray-600 space-y-1">
         <div className="font-semibold text-gray-800">{o.title}</div>
-        <div>Operator: {o.op}{o.category?` • ${o.category}`:''}</div>
+        <div>Operator: {o.op}{ec?` • ${ec}`:''}</div>
         <div>মেয়াদ: {o.validity || '—'}</div>
         {disc>0
           ? <div>Price ৳{o.price} − Discount ৳{disc} = <b style={{color:G}}>৳{eff}</b></div>
@@ -1103,14 +1107,14 @@ function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportC
 }
 function SearchPage({query, setQuery, hist, buyOffer, back, offers: allOffers}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; buyOffer:(o:Offer)=>void; back:()=>void; offers:Offer[]}){
   const needle = query.trim().toLowerCase()
-  const offers = allOffers.filter(o=>`${o.title} ${o.op} ${o.kind} ${o.validity} ${o.price} ${o.category ?? ''}`.toLowerCase().includes(needle))
+  const offers = allOffers.filter(o=>`${o.title} ${o.op} ${o.kind} ${o.validity} ${o.price} ${effectiveCategory(o) ?? ''}`.toLowerCase().includes(needle))
   const hs = hist.filter(h=>(h.title+h.detail).toLowerCase().includes(needle))
   const empty = needle && !offers.length && !hs.length
   return <div><div style={{background:G}} className="p-3 sticky top-0 z-20"><div className="bg-white rounded-xl flex items-center px-4 py-3 gap-2"><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search" className="flex-1 min-w-0 text-[17px]"/><I d={P.search} size={28}/></div></div>
     <button onClick={back} className="m-3 text-sm text-gray-500 underline">← পেছনে</button>
     {(!needle) && <p className="text-center text-gray-400 pt-16 text-xl">Offer ও history খুঁজতে লিখুন</p>}
     {empty && <p className="text-center pt-24 text-[32px]">কিছু পাওয়া যায়নি</p>}
-    {!!needle && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>buyOffer(o)} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{effPrice(o)} • {o.validity}{o.category?` • ${o.category}`:''}</div></button>)}</div>}
+    {!!needle && offers.length>0 && <div className="px-3 space-y-2">{offers.map(o=><button key={o.id} onClick={()=>buyOffer(o)} className="w-full bg-white rounded-xl p-4 text-left shadow-sm"><b>{o.title}</b><div className="text-sm text-gray-500">{o.op} • ৳{effPrice(o)} • {o.validity}{effectiveCategory(o)?` • ${effectiveCategory(o)}`:''}</div></button>)}</div>}
     {!!needle && hs.length>0 && <div className="mt-3"><HistList hist={hs}/></div>}
   </div>
 }
