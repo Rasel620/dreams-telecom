@@ -9,5 +9,9 @@ input{outline:none}
    badge's green ring (group-focus-within / group-focus-visible in
    App.tsx) is the visible focus indicator. */
 button:focus-visible:has(.dt-circle), a:focus-visible:has(.dt-circle){outline:none}
+@keyframes dt-drawer-in{from{transform:translateX(100%)}to{transform:translateX(0)}}
+.dt-drawer{animation:dt-drawer-in .28s cubic-bezier(.32,.72,.35,1)}
+@keyframes dt-fade-in{from{opacity:0}to{opacity:1}}
+.dt-fade{animation:dt-fade-in .25s ease-out}
 @keyframes dt-marquee{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
 .dt-marquee{display:inline-block;min-width:100%;animation:dt-marquee 16s linear infinite}

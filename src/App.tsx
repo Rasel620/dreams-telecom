@@ -66,6 +66,15 @@ const P = {
   send:'M22 2 11 13 M22 2l-7 20-4-9-9-4 20-7z',
   refresh:'M21 12a9 9 0 1 1-2.6-6.3 M21 3v6h-6',
   user:'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  smartphone:'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M12 18h.01',
+  shield:'M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z M9 11.5l2 2 4-4.5',
+  key:'M2 15.5a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0 M11.4 11.6 21 2 M15.5 7.5l3 3L22 7l-3-3',
+  logout:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
+  gift:'M20 12v10H4V12 M2 7h20v5H2z M12 22V7 M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z',
+  share:'M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 6l-4-4-4 4 M12 2v13',
+  message:'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z M12 8v4 M12 16h.01',
+  file:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 13h6 M9 17h6',
+  x:'M18 6 6 18 M6 6l12 12',
   plus:'M12 5v14 M5 12h14',
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2',
 }
@@ -1156,13 +1165,14 @@ function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:
   const items:[string,string][]=[['Home','home'],['Live recharge','recharge'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
   const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='recharge') go('recharge','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
-  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><span style={{color:G}} className="text-[15px] leading-none">{label==='Home'?'⌂':label==='History'?'🕐':label==='Blood Donate'?'🩸':label==='Logout'?'➜':'•'}</span></span><span className="text-[16px]">{label}</span></button>
-  return <div className="fixed inset-0 z-40 flex"><div className="absolute inset-0 bg-black/50" onClick={close}/>
-    <div className="relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
-      <div style={{background:G}} className="p-5 pt-8"><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div></div>
+  const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
+  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span></button>
+  return <div className="fixed inset-0 z-40 flex justify-end"><div className="absolute inset-0 bg-black/50 dt-fade" onClick={close}/>
+    <div className="dt-drawer relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
+      <div style={{background:G}} className="p-5 pt-8 relative"><button onClick={close} aria-label="Close menu" className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center"><I d={P.x} size={18} color="#fff"/></button><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div></div>
       <div className="py-2">{items.map(([l,r])=><Row key={l} label={l} r={r}/>)}</div>
       <div className="border-t px-5 pt-3 pb-1 text-gray-400 font-semibold">Others</div>
-      <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><span style={{color:G}} className="text-[15px] leading-none">•</span></span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
+      <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={P.headset} size={18} color={G}/></span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
     </div></div>
 }
 function BottomNav({tab, go, openDrawer, setTab}:{tab:string; go:(r:string,t?:string)=>void; openDrawer:()=>void; setTab:(t:string)=>void}){
