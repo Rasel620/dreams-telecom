@@ -913,11 +913,12 @@ function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
   return <div className={`grid ${cols} ${gap} px-3`}>{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className={`group cursor-pointer bg-white border border-gray-200 rounded-xl ${n===2?'py-4':'py-3'} flex flex-col items-center gap-1.5 shadow-sm min-w-0`}><CircleBadge size={badge}><span className={`${emoji} leading-none`}>{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span></CircleBadge><span className={`${label} text-[#1e3a5f] font-medium text-center leading-tight`}>{t}</span></button>)}</div>
 }
 /** Home Quick Links row: the five fixed destinations filtered by the
- *  admin's On/Off settings (Dreams Desk → Manage). Tiles keep their
- *  standard size in ONE row — with up to four visible the row is exactly
- *  the old 4-across layout; with all five on, each tile narrows a touch
- *  so the fifth one peeks in from the right edge and the row swipes
- *  sideways to reveal it. */
+ *  admin's On/Off settings (Dreams Desk → Manage). Every tile is exactly
+ *  a quarter of the visible row width (the calc leaves room for the
+ *  three 0.5rem gaps between four tiles), so precisely four whole tiles
+ *  are on screen at a time — a fifth sits fully off the right edge and
+ *  the row swipes sideways to reveal it. With four or fewer on, the
+ *  tiles keep that same quarter width, left-aligned, no stretching. */
 const QL_TILE_LABEL: Record<QuickLinkId, string> = { recharge: 'Recharge', offer: 'Regular offer', drive: 'Drive', billpay: 'Billpay', history: 'History' }
 function HomeQuickTiles({links, go}:{links:QuickLinksState; go:(r:string)=>void}){
   const items = QUICK_LINK_DEFS.filter(d=>links[d.id]).map(d=>QL_TILE_LABEL[d.id])
@@ -925,7 +926,7 @@ function HomeQuickTiles({links, go}:{links:QuickLinksState; go:(r:string)=>void}
   const route: Record<string,string> = { Recharge:'topup', 'Regular offer':'offers', Drive:'drive', Billpay:'billpay', History:'history' }
   const icon: Record<string,string> = { Recharge:'📱', Drive:'🎁', Billpay:'🧾', 'Regular offer':'📦', History:'🕐' }
   const scroll = items.length > 4
-  return <div className={`flex gap-2 px-3 ${scroll ? 'overflow-x-auto no-scrollbar' : ''}`}>{items.map(t=><button key={t} onClick={()=>go(route[t]||'detail')} className={`group cursor-pointer bg-white border border-gray-200 rounded-xl py-3 flex flex-col items-center gap-1.5 shadow-sm shrink-0 ${scroll ? 'w-[calc((100%-1.5rem)/4-0.625rem)]' : 'w-[calc((100%-1.5rem)/4)]'}`}><CircleBadge size={44}><span className="text-xl leading-none">{icon[t]}</span></CircleBadge><span className="text-xs text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
+  return <div className={`flex gap-2 px-3 ${scroll ? 'overflow-x-auto no-scrollbar' : ''}`}>{items.map(t=><button key={t} onClick={()=>go(route[t]||'detail')} className="group cursor-pointer bg-white border border-gray-200 rounded-xl py-3 flex flex-col items-center gap-1.5 shadow-sm shrink-0 w-[calc((100%-1.5rem)/4)]"><CircleBadge size={44}><span className="text-xl leading-none">{icon[t]}</span></CircleBadge><span className="text-xs text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
 }
 function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
