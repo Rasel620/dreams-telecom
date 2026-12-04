@@ -619,12 +619,40 @@ function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:
 }
 function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
   const map:Record<string,string>={Recharge:'operator','Regular offer':'offers',Drive:'drive',Billpay:'billpay',History:'history','Add user':'adduser','My user':'myuser'}
-  return <div className="grid grid-cols-3 gap-2.5 px-3">{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className="group cursor-pointer bg-white border border-gray-200 rounded-xl py-4 flex flex-col items-center gap-2 shadow-sm"><CircleBadge size={52}><span className="text-2xl leading-none">{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span></CircleBadge><span className="text-[15px] text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
+  // Every row stays on ONE line: the column count follows the item count
+  // and the badge/label shrink as the row gets denser, so the 4 main
+  // services (and the 5-item Recharge-page row) fit a ~360px screen
+  // without wrapping or overflow.
+  const n = items.length
+  const cols = n===2 ? 'grid-cols-2' : n===5 ? 'grid-cols-5' : 'grid-cols-4'
+  const badge = n===2 ? 52 : n===5 ? 38 : 44
+  const emoji = n===2 ? 'text-2xl' : n===5 ? 'text-lg' : 'text-xl'
+  const label = n===2 ? 'text-[15px]' : n===5 ? 'text-[11px]' : 'text-xs'
+  const gap = n===5 ? 'gap-1.5' : 'gap-2'
+  return <div className={`grid ${cols} ${gap} px-3`}>{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className={`group cursor-pointer bg-white border border-gray-200 rounded-xl ${n===2?'py-4':'py-3'} flex flex-col items-center gap-1.5 shadow-sm min-w-0`}><CircleBadge size={badge}><span className={`${emoji} leading-none`}>{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span></CircleBadge><span className={`${label} text-[#1e3a5f] font-medium text-center leading-tight`}>{t}</span></button>)}</div>
 }
 function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
   if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">কিছু নেই</p>
   return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1">{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>{!!onRepeat && !h.local && h.status==='Success' && h.type==='Recharge' && !!h.target && <button onClick={()=>onRepeat(h)} style={{color:G}} className="mt-1.5 text-[13px] font-bold underline">আবার recharge করুন</button>}</div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
+}
+/** Home-only "recent History" section, placed directly under Quick Links:
+ *  the newest 5 entries of the already-loaded history feed (no extra
+ *  query), each row with a type icon in a small circle, amount and the
+ *  usual status chip. Rows and the header link both open the full
+ *  History page. */
+function RecentHist({hist, go}:{hist:Hist[]; go:(r:string)=>void}){
+  const list = hist.slice(0,5)
+  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : '🕐'
+  return <div>
+    <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg flex items-center gap-2">History <I d={P.refresh} size={20}/></h2><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">সব দেখুন</button></div>
+    {!list.length ? <p className="px-4 py-6 text-center text-gray-400">এখনো কোনো request করা হয়নি</p> :
+    <div className="divide-y bg-white">{list.map(h=><button key={h.id} onClick={()=>go('history')} className="group w-full px-4 py-3 flex items-center gap-3 text-left">
+      <CircleBadge size={40}><span className="text-lg leading-none">{icon(h.type)}</span></CircleBadge>
+      <div className="min-w-0 flex-1"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div></div>
+      <div className="flex flex-col items-end gap-1 shrink-0"><span className={`font-bold ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</span>{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>
+    </button>)}</div>}
+  </div>
 }
 /** Banner carousel shared by Home and the Recharge page: auto-advances
  *  every ~4 seconds, dots are tappable, and with no banners it renders
@@ -656,8 +684,7 @@ function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist,
     <BalanceCards bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} go={go}/>
     <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
     <QuickTiles items={['Recharge','Regular offer','Drive','Billpay']} go={go}/>
-    <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg flex items-center gap-2">History <I d={P.refresh} size={20}/></h2><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">See All</button></div>
-    <HistList hist={hist} limit={5}/>
+    <RecentHist hist={hist} go={go}/>
   </div>
 }
 function RechargePage({go, users, banners}:{go:(r:string,t?:string)=>void; users:UserT[]; banners:BannerItem[]}){
