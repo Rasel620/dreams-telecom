@@ -119,7 +119,74 @@ function CircleBadge({size=56, children}:{size?:number; children:ReactNode}){
 /** Same state motion for coloured fallback circles (operator initials)
  *  that can't use the white CircleBadge. */
 const CIRCLE_FX = `dt-circle shadow-md transition-all duration-200 ${CIRCLE_STATE}`
-function Head({title, back}:{title:string; back:()=>void}){ return <div className="flex items-center gap-3 px-4 py-3 bg-white sticky top-0 z-20 shadow-sm"><button onClick={back} aria-label="Back"><I d={P.back} color="#333"/></button><h1 className="text-lg font-bold text-[#1e3a5f]">{title}</h1></div> }
+function Head({title, back, right}:{title:string; back:()=>void; right?:ReactNode}){ return <div className="flex items-center gap-3 px-4 py-3 bg-white sticky top-0 z-20 shadow-sm"><button onClick={back} aria-label="Back"><I d={P.back} color="#333"/></button><h1 className="text-lg font-bold text-[#1e3a5f]">{title}</h1>{right && <div className="ml-auto flex items-center">{right}</div>}</div> }
+/** Pull-to-refresh around the signed-in app. The app scrolls the window,
+ *  so this listens to the wrapper's touch stream with native listeners
+ *  (touchmove is non-passive so a genuine pull can be claimed before the
+ *  browser scrolls/rubber-bands). A pull only engages when the page is
+ *  already at the very top AND the gesture is clearly vertical — a
+ *  horizontal swipe (banner carousel, chip rows) cancels the gesture —
+ *  and releasing past the threshold fires the same refresh as the
+ *  History ↻ button. Only the indicator pill moves; page content is
+ *  never transformed, so fixed nav/modals are unaffected. Disabled
+ *  while the drawer or a modal is open. */
+function PullToRefresh({enabled, refreshing, onRefresh, children}:{enabled:boolean; refreshing:boolean; onRefresh:()=>void; children:ReactNode}){
+  const THRESHOLD = 70
+  const [pull, setPull] = useState(0)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const pullRef = useRef(0)
+  const gesture = useRef<{x:number; y:number; mode:'idle'|'maybe'|'pulling'|'dead'}>({x:0, y:0, mode:'idle'})
+  const enabledRef = useRef(enabled); enabledRef.current = enabled
+  const refreshingRef = useRef(refreshing); refreshingRef.current = refreshing
+  const onRefreshRef = useRef(onRefresh); onRefreshRef.current = onRefresh
+  const applyPull = (v:number)=>{ pullRef.current = v; setPull(v) }
+  // Once a refresh finishes, tuck the indicator away.
+  useEffect(()=>{ if(!refreshing && pullRef.current>0) applyPull(0) },[refreshing])
+  useEffect(()=>{
+    const el = wrapRef.current
+    if(!el) return
+    const start = (e:TouchEvent)=>{
+      if(!enabledRef.current || refreshingRef.current || window.scrollY>0){ gesture.current.mode='dead'; return }
+      const t = e.touches[0]; gesture.current = { x:t.clientX, y:t.clientY, mode:'maybe' }
+    }
+    const move = (e:TouchEvent)=>{
+      const s = gesture.current
+      if(s.mode!=='maybe' && s.mode!=='pulling') return
+      if(window.scrollY>0){ if(s.mode==='pulling') applyPull(0); s.mode='dead'; return }
+      const t = e.touches[0]
+      const dy = t.clientY - s.y, dx = t.clientX - s.x
+      if(s.mode==='maybe'){
+        if(dy>10 && dy>Math.abs(dx)*1.6) s.mode='pulling'
+        else if(Math.abs(dx)>10 || dy<-10){ s.mode='dead'; return }
+        else return
+      }
+      if(dy<=0){ applyPull(0); return }
+      e.preventDefault()
+      applyPull(Math.min(dy*0.45, 110))
+    }
+    const end = ()=>{
+      const s = gesture.current
+      if(s.mode==='pulling'){ if(pullRef.current>=THRESHOLD) onRefreshRef.current(); else applyPull(0) }
+      s.mode = 'idle'
+    }
+    el.addEventListener('touchstart', start, { passive:true })
+    el.addEventListener('touchmove', move, { passive:false })
+    el.addEventListener('touchend', end)
+    el.addEventListener('touchcancel', end)
+    return ()=>{ el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move); el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end) }
+  },[])
+  const show = pull>0 || refreshing
+  const ready = pull>=THRESHOLD
+  return <div ref={wrapRef}>
+    {show && <div className="fixed left-1/2 top-0 z-[65] pointer-events-none" style={{ transform:`translate(-50%, ${refreshing ? 14 : pull-54}px)`, opacity: refreshing ? 1 : Math.min(1, pull/40), transition: refreshing ? 'transform .25s ease, opacity .25s ease' : 'none' }}>
+      <div className="flex items-center gap-2 bg-gray-900/95 text-white text-[13px] font-semibold pl-3 pr-4 py-2 rounded-full shadow-lg whitespace-nowrap">
+        <span className={refreshing ? 'animate-spin inline-flex' : 'inline-flex'} style={!refreshing ? { transform:`rotate(${Math.min(pull/THRESHOLD,1)*180}deg)`, transition:'transform .15s ease' } : undefined}><I d={P.refresh} size={16} color="#fff"/></span>
+        <span>{refreshing ? 'Refresh হচ্ছে…' : ready ? 'Refresh করতে ছাড়ুন' : 'Refresh করতে টানুন'}</span>
+      </div>
+    </div>}
+    {children}
+  </div>
+}
 function Toast({msg}:{msg:string}){ if(!msg) return null; return <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-black/85 text-white text-sm px-4 py-2.5 rounded-full max-w-[90%] text-center">{msg}</div> }
 function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100 text-orange-600' : s==='Success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${c}`}>{s}</span> }
 /** Round "+" button beside a target-number field: opens the phone's contact
@@ -192,6 +259,47 @@ export default function App(){
   const phone = session || DEMO_PHONE
   const bal: Bal = balances[phone] ?? { main: 0, drive: 0, holdMain: 0, holdDrive: 0 }
 
+  // ── Manual refresh (History ↻ button + pull-to-refresh) ─────────────
+  // Bumping refreshKey re-runs the data-subscription effects below: their
+  // cleanups unsubscribe every Firestore listener and the effects then
+  // re-subscribe, so fresh snapshots genuinely land (no page reload, no
+  // fake spinner). The spinner stops when the first fresh requests
+  // snapshot of the new generation arrives — with a ~600ms minimum so
+  // the feedback is visible — and a hard stop guarantees it can never
+  // spin forever (e.g. offline). Repeated taps while one is running are
+  // ignored, so listeners can never stack up.
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshGen = useRef(0)
+  const refreshStartedAt = useRef(0)
+  const refreshBusy = useRef(false)
+  const refreshTimers = useRef<number[]>([])
+  const refreshToastArmed = useRef(false)
+  const stopRefreshing = ()=>{
+    refreshBusy.current = false
+    refreshTimers.current.forEach(t=>window.clearTimeout(t)); refreshTimers.current = []
+    setRefreshing(false)
+  }
+  const noteRefreshSnapshot = (gen:number)=>{
+    if(gen!==refreshGen.current || !refreshBusy.current) return
+    const wait = 600 - (Date.now() - refreshStartedAt.current)
+    if(wait<=0) stopRefreshing()
+    else refreshTimers.current.push(window.setTimeout(()=>{ if(gen===refreshGen.current) stopRefreshing() }, wait))
+  }
+  const doRefresh = ()=>{
+    if(stage!=='app' || refreshBusy.current) return
+    refreshBusy.current = true
+    refreshGen.current += 1
+    refreshStartedAt.current = Date.now()
+    refreshToastArmed.current = true
+    setRefreshing(true)
+    setRefreshKey(k=>k+1)
+    refreshTimers.current.push(window.setTimeout(()=>{ if(refreshBusy.current) stopRefreshing() }, 3000))
+  }
+  useEffect(()=>{
+    if(!refreshing && refreshToastArmed.current){ refreshToastArmed.current = false; say('Refresh হয়েছে') }
+  },[refreshing])
+
   useEffect(()=>save('dt_history',hist),[hist])
   useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally])
   useEffect(()=>save('dt_contacts',contacts),[contacts])
@@ -240,7 +348,11 @@ export default function App(){
     const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
     feedReqReady.current = false
     feedNoticeReady.current = false
-    const un1 = subscribeRequestsFor(phone, (list)=>{ feedReqReady.current = true; setRequests(list) }, onErr)
+    // A manual refresh re-runs this effect (refreshKey): the first fresh
+    // requests snapshot — or its error — ends the refresh spinner.
+    const gen = refreshGen.current
+    const onReqErr = (e:Error)=>{ onErr(e); noteRefreshSnapshot(gen) }
+    const un1 = subscribeRequestsFor(phone, (list)=>{ feedReqReady.current = true; setRequests(list); noteRefreshSnapshot(gen) }, onReqErr)
     const un2 = subscribeNotices((list)=>{ feedNoticeReady.current = true; setNotices(list) }, onErr)
     const keep = <T,>(set: (v: T[]) => void) => (list: T[]) => { if (list.length) set(list) }
     const un4 = subscribeOperators(keep(setOperators), onErr)
@@ -261,12 +373,12 @@ export default function App(){
     void migrateLegacyTally(phone)
     const un11 = subscribeTally(phone, (list)=>{ if(list.length) setTally(list) }, onErr)
     return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11() }
-  },[stage, phone])
+  },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
     const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
     return subscribeUserDoc(phone, u=>{ if(u){ setUserDoc(u); setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive, holdMain: u.holdMain ?? 0, holdDrive: u.holdDrive ?? 0 } })) } }, onErr)
-  },[stage, session, phone])
+  },[stage, session, phone, refreshKey])
 
   // The profile's shopName (Firestore) is the durable copy of the shop
   // name: adopt it once when it first arrives; after that, local edits
@@ -513,7 +625,8 @@ export default function App(){
     </div>
   }
 
-  return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-[#f7f7f7] relative shadow-xl overflow-x-hidden pb-[76px]">
+  return <PullToRefresh enabled={!drawer && !pinGate && !numGate && !contactPick} refreshing={refreshing} onRefresh={doRefresh}>
+  <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-[#f7f7f7] relative shadow-xl overflow-x-hidden pb-[76px]">
     {!!dbError && <DbBanner/>}
     <Toast msg={toast}/>
     {pinGate && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>{ if(!pinGateBusy) setPinGate(null) }}/>
@@ -568,7 +681,7 @@ export default function App(){
     }}/>}
     {route==='shop' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
-    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))}/>}
+    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))} onRefresh={doRefresh} refreshing={refreshing}/>}
     {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')} sndOn={sndOn} onToggleSound={toggleSound}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
     {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} buyOffer={buyFromSearch} back={()=>go('home','home')}/>}
@@ -590,6 +703,7 @@ export default function App(){
     }}/>}
     {!['topup','payform'].includes(route) && <BottomNav tab={tab} go={go} openDrawer={()=>{setDrawer(true)}} setTab={setTab}/>}
   </div>
+  </PullToRefresh>
 }
 
 function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(m:string,p:string)=>Promise<string|null>; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void; externalErr?:string}){
@@ -1238,7 +1352,7 @@ function ShopPage({shop, setShop, tally, onAddTally, onEditTally, onDeleteTally,
           : <><button onClick={()=>startEdit(t)} style={{color:G}} className="underline">Edit</button><button onClick={()=>setDelId(t.id)} className="text-red-500 underline">Delete</button></>}</div></div>)}</div></div>}
   </div>
 }
-function HistoryPage({hist, back, onRepeat}:{hist:Hist[]; back:()=>void; onRepeat:(h:Hist)=>void}){
+function HistoryPage({hist, back, onRepeat, onRefresh, refreshing}:{hist:Hist[]; back:()=>void; onRepeat:(h:Hist)=>void; onRefresh:()=>void; refreshing:boolean}){
   const [typeF,setTypeF]=useState('All'); const [statusF,setStatusF]=useState('All')
   const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
   const statusChips=['All','Pending','Success','Rejected']
@@ -1247,7 +1361,7 @@ function HistoryPage({hist, back, onRepeat}:{hist:Hist[]; back:()=>void; onRepea
   // filter shows live requests only; they reappear under "All".
   const shown = hist.filter(h=> matchType(h) && (statusF==='All' ? true : (!h.local && h.status===statusF)))
   const chipCls = (on:boolean)=>`px-3 py-1.5 rounded-full text-[13px] font-bold border whitespace-nowrap ${on?'bg-gray-900 text-white border-gray-900':'bg-white border-gray-300 text-gray-600'}`
-  return <div><Head title="History" back={back}/>
+  return <div><Head title="History" back={back} right={<button onClick={onRefresh} disabled={refreshing} aria-label="Refresh" title="Refresh" className="w-10 h-10 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center active:scale-95 disabled:opacity-70"><span className={refreshing ? 'animate-spin inline-flex' : 'inline-flex'}><I d={P.refresh} size={20} color={G}/></span></button>}/>
     <div className="flex gap-1.5 px-3 pt-3 overflow-x-auto no-scrollbar">{typeChips.map(([l])=><button key={l} onClick={()=>setTypeF(l)} className={chipCls(typeF===l)}>{l}</button>)}</div>
     <div className="flex gap-1.5 px-3 pt-2 pb-3 overflow-x-auto no-scrollbar">{statusChips.map(s=><button key={s} onClick={()=>setStatusF(s)} className={chipCls(statusF===s)}>{s}</button>)}</div>
     <HistList hist={shown} onRepeat={onRepeat}/>
