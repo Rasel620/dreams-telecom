@@ -2,3 +2,8 @@ node_modules/
 dist/
 *.tsbuildinfo
 *.muse-github-snapshot-sync.json
+
+# APK phase: manual build outputs + signing keys (NEVER commit)
+manual-build/
+*.keystore
+*.jks

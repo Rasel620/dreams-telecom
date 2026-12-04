@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DreamsTelecom</string>
+    <string name="title_activity_main">DreamsTelecom</string>
+    <string name="package_name">com.rasel620.dreamstelecom</string>
+    <string name="custom_url_scheme">com.rasel620.dreamstelecom</string>
+</resources>
