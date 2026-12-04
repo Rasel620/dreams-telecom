@@ -4,7 +4,7 @@ import { APP_LOGO } from './appLogo'
 import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -21,7 +21,7 @@ const availDrive = (b: Bal) => b.drive - (b.holdDrive ?? 0)
 /** Shown on every spending confirm screen: the amount is held right away
  *  and returns to the balance if the request is rejected. */
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean; target?: string; operator?: string }
+type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean; adj?: boolean; target?: string; operator?: string }
 type Offer = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; kind: string }
 type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
@@ -45,7 +45,7 @@ function fmtMonth(v: string): string {
 /** Notification feed entry: a finished request's outcome, or an admin
  *  notice shown as an announcement. Derived entirely from data the app
  *  already loads (own requests + notices) — no separate collection. */
-type NotifEntry = { key:string; ts:number; kind:'success'|'rejected'|'notice'; title:string; detail?:string; when:string }
+type NotifEntry = { key:string; ts:number; kind:'success'|'rejected'|'notice'|'adjustment'; pos?:boolean; title:string; detail?:string; when:string }
 /** "x min ago"-style relative time for the notification feed; older
  *  entries fall back to the stored date string. */
 function relTime(ts:number, fallback:string): string {
@@ -201,6 +201,10 @@ function PullToRefresh({enabled, refreshing, onRefresh, children}:{enabled:boole
 }
 function Toast({msg}:{msg:string}){ if(!msg) return null; return <div className="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 bg-black/85 text-white text-sm px-4 py-2.5 rounded-full max-w-[90%] text-center">{msg}</div> }
 function StatusChip({s}:{s:ReqStatus}){ const c = s==='Pending' ? 'bg-orange-100 text-orange-600' : s==='Success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ${c}`}>{s}</span> }
+/** Chip for admin balance-adjustment entries in History: adjustments are
+ *  not requests, so instead of a status they carry the same Add/Deduct
+ *  chip Dreams Desk's History uses. */
+function AdjChip({amount}:{amount:number}){ const add = amount>=0; return <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full ring-1 ring-inset ${add ? 'bg-green-100 text-green-700 ring-green-600/20' : 'bg-red-100 text-red-600 ring-red-600/20'}`}>{add ? 'Add' : 'Deduct'}</span> }
 /** Round "+" button beside a target-number field: opens the phone's contact
  *  picker (Contact Picker API) and fills the picked number in, normalised
  *  to the local 01… form. Where the API does not exist (desktop, iOS
@@ -239,6 +243,7 @@ export default function App(){
   const [hist, setHist] = useState<Hist[]>(()=>load('dt_history', []))
   const [requests, setRequests] = useState<Req[]>([])
   const [notices, setNotices] = useState<NoticeT[]>([])
+  const [adjustments, setAdjustments] = useState<Adj[]>([])
   const [shop, setShop] = useState(()=>load('dt_shop',''))
   const [tally, setTally] = useState<TallyEntry[]>(()=>normalizeTallyEntries(load('dt_tally',[])))
   const [contacts, setContacts] = useState<UserT[]>(()=>load('dt_contacts', []))
@@ -276,6 +281,7 @@ export default function App(){
   // silent) apart from "something new arrived" (chime).
   const feedReqReady = useRef(false)
   const feedNoticeReady = useRef(false)
+  const feedAdjReady = useRef(false)
   const [driveOp, setDriveOp] = useState<string|null>(null)
   const [regOp, setRegOp] = useState<string|null>(null)
   const [query, setQuery] = useState('')
@@ -371,6 +377,7 @@ export default function App(){
     if(stage!=='app') return
     feedReqReady.current = false
     feedNoticeReady.current = false
+    feedAdjReady.current = false
     // A manual refresh re-runs this effect (refreshKey): the first fresh
     // requests snapshot — or its error — ends the refresh spinner.
     const gen = refreshGen.current
@@ -400,7 +407,11 @@ export default function App(){
     void ensureCatalogSeed().catch(e => console.error('Catalogue top-up failed', e))
     void migrateLegacyTally(phone)
     const un11 = subscribeTally(phone, (list)=>{ if(list.length) setTally(list) }, softErr('tally'))
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11() }
+    // Own admin balance adjustments: NON-core like the tally — a failure
+    // (e.g. rules not yet republished) degrades only this feed via softErr
+    // and can never block or banner anything else (U1 isolation pattern).
+    const un12 = subscribeAdjustmentsFor(phone, (list)=>{ feedAdjReady.current = true; setAdjustments(list) }, (e)=>{ feedAdjReady.current = true; softErr('adjustments')(e) })
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12() }
   },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -581,18 +592,29 @@ export default function App(){
       setStage('app'); return null
     }catch(e){ console.error(e); return 'PIN সেট করা যায়নি — আবার চেষ্টা করুন।' }
   }
+  // The adjustments log always carries a note string, but two of its
+  // values are system labels, not something the admin typed for the user:
+  // adjustBalance() defaults an empty note to 'Manual adjustment' and the
+  // Quick Add buttons pass 'Quick add'. Only a genuinely typed note is
+  // shown to the user.
+  const adjNote = (a:Adj): string => { const n = (a.note ?? '').trim(); return n && n!=='Manual adjustment' && n!=='Quick add' ? n : '' }
   const myHist: Hist[] = useMemo(()=>{
     const fromReq = requests.filter(r=>r.userPhone===phone).map(r=>({ id:r.id, type:r.type, title:r.title, detail: r.status==='Rejected' && r.reason? `${r.detail} • ${r.reason}` : r.detail, amount: r.credit? r.amount : -r.amount, date:r.date, status:r.status, target:r.target, operator:r.operator }))
+    // Admin balance adjustments (Quick Add + custom) are NOT requests:
+    // they carry no Pending/Success/Rejected status. They merge in as
+    // `adj` entries with a signed amount and an Add/Deduct chip instead.
+    const fromAdj: Hist[] = adjustments.filter(a=>a.userPhone===phone).map(a=>{ const bal = a.kind==='main' ? 'Main' : 'Drive'; return { id:a.id, type:'Adjustment', title: a.amount>=0 ? `${bal} balance-এ যোগ করা হয়েছে` : `${bal} balance থেকে কাটা হয়েছে`, detail: adjNote(a), amount: a.amount, date: a.date, adj: true } })
     // Entries from the old localStorage history are NOT server requests:
     // they are marked `local` so the UI labels them আগের হিসাব instead of
     // dressing them up with a (fake) live status chip.
     const fromLocal = hist.map(h=>({ ...h, local: true }))
-    return [...fromReq, ...fromLocal].sort((a,b)=>b.id-a.id)
-  },[requests, hist, phone])
+    return [...fromReq, ...fromAdj, ...fromLocal].sort((a,b)=>b.id-a.id)
+  },[requests, adjustments, hist, phone])
 
   // ── Notification feed (drawer → Notification): finished requests become
-  // outcome entries, admin notices become announcements. Pending requests
-  // never appear. Unread = entries newer than the per-account last-seen
+  // outcome entries, admin notices become announcements, and admin balance
+  // adjustments become balance-change entries. Pending requests never
+  // appear. Unread = entries newer than the per-account last-seen
   // timestamp kept in localStorage; opening the page marks all as seen.
   const [notifSeenAt, setNotifSeenAt] = useState(0)
   useEffect(()=>{ setNotifSeenAt(load(`dt_notif_seen_${phone}`, 0)) },[phone])
@@ -607,8 +629,16 @@ export default function App(){
       const ts = n.id > 1_000_000_000_000 ? n.id : 0
       out.push({ key:`notice-${n.id}`, ts, kind:'notice', title:n.title, detail:n.text || undefined, when:relTime(ts, n.date) })
     }
+    // Admin balance adjustments notify exactly like request outcomes:
+    // same unread badge, same arrival chime (via the shared key set).
+    for(const a of adjustments){
+      if(a.userPhone!==phone) continue
+      const bal = a.kind==='main' ? 'Main' : 'Drive'
+      const note = adjNote(a)
+      out.push({ key:`adj-${a.id}`, ts:a.ts||0, kind:'adjustment', pos:a.amount>=0, title: a.amount>=0 ? `আপনার ${bal} balance-এ ৳${a.amount} যোগ করা হয়েছে` : `আপনার ${bal} balance থেকে ৳${Math.abs(a.amount)} কাটা হয়েছে`, detail: note ? `নোট: ${note}` : undefined, when:relTime(a.ts, a.date) })
+    }
     return out.sort((a,b)=> (b.ts - a.ts) || (a.key < b.key ? 1 : -1))
-  },[requests, notices, phone])
+  },[requests, notices, adjustments, phone])
   const notifUnread = useMemo(()=> notifEntries.filter(e=> e.ts > notifSeenAt).length, [notifEntries, notifSeenAt])
   useEffect(()=>{
     if(route!=='notice') return
@@ -626,7 +656,7 @@ export default function App(){
   const feedKeysRef = useRef<{ phone: string; keys: Set<string> } | null>(null)
   useEffect(()=>{
     if(stage!=='app') return
-    if(!feedReqReady.current || !feedNoticeReady.current) return
+    if(!feedReqReady.current || !feedNoticeReady.current || !feedAdjReady.current) return
     const cur = feedKeysRef.current
     if(!cur || cur.phone!==phone){ feedKeysRef.current = { phone, keys: new Set(notifEntries.map(e=>e.key)) }; return }
     const fresh = notifEntries.filter(e=>!cur.keys.has(e.key))
@@ -878,7 +908,7 @@ function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
 function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
   if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">কিছু নেই</p>
-  return <div className="divide-y bg-white">{list.map(h=><div key={h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1">{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>{!!onRepeat && !h.local && h.status==='Success' && h.type==='Recharge' && !!h.target && <button onClick={()=>onRepeat(h)} style={{color:G}} className="mt-1.5 text-[13px] font-bold underline">আবার recharge করুন</button>}</div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
+  return <div className="divide-y bg-white">{list.map(h=><div key={h.adj ? 'a'+h.id : h.id} className="px-4 py-3 flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div><div className="mt-1">{h.adj ? <AdjChip amount={h.amount}/> : h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>{!!onRepeat && !h.local && h.status==='Success' && h.type==='Recharge' && !!h.target && <button onClick={()=>onRepeat(h)} style={{color:G}} className="mt-1.5 text-[13px] font-bold underline">আবার recharge করুন</button>}</div><div className={`font-bold shrink-0 ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</div></div>)}</div>
 }
 /** Home-only "recent History" section, placed directly under Quick Links:
  *  the newest 5 entries of the already-loaded history feed (no extra
@@ -887,14 +917,14 @@ function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?
  *  History page. */
 function RecentHist({hist, go, onRefresh, refreshing}:{hist:Hist[]; go:(r:string)=>void; onRefresh:()=>void; refreshing:boolean}){
   const list = hist.slice(0,5)
-  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : '🕐'
+  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : t==='Adjustment' ? '💵' : '🕐'
   return <div>
     <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg">History</h2><button onClick={onRefresh} disabled={refreshing} aria-label="Refresh" title="Refresh" className="ml-2 w-10 h-10 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center active:scale-95 disabled:opacity-70"><span className={refreshing ? 'animate-spin inline-flex' : 'inline-flex'}><I d={P.refresh} size={20} color={G}/></span></button><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">সব দেখুন</button></div>
     {!list.length ? <p className="px-4 py-6 text-center text-gray-400">এখনো কোনো request করা হয়নি</p> :
-    <div className="divide-y bg-white">{list.map(h=><button key={h.id} onClick={()=>go('history')} className="group w-full px-4 py-3 flex items-center gap-3 text-left">
+    <div className="divide-y bg-white">{list.map(h=><button key={h.adj ? 'a'+h.id : h.id} onClick={()=>go('history')} className="group w-full px-4 py-3 flex items-center gap-3 text-left">
       <CircleBadge size={40}><span className="text-lg leading-none">{icon(h.type)}</span></CircleBadge>
       <div className="min-w-0 flex-1"><div className="font-semibold truncate">{h.title}</div><div className="text-sm text-gray-500 truncate">{h.detail}</div><div className="text-xs text-gray-400">{h.date}</div></div>
-      <div className="flex flex-col items-end gap-1 shrink-0"><span className={`font-bold ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</span>{h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>
+      <div className="flex flex-col items-end gap-1 shrink-0"><span className={`font-bold ${h.amount<0?'text-red-500':'text-green-600'}`}>{h.amount>0?'+':''}৳{Math.abs(h.amount)}</span>{h.adj ? <AdjChip amount={h.amount}/> : h.local ? <span className="inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">আগের হিসাব</span> : <StatusChip s={h.status??'Success'}/>}</div>
     </button>)}</div>}
   </div>
 }
@@ -1433,7 +1463,7 @@ function NotificationPage({entries, back, sndOn, onToggleSound}:{entries:NotifEn
     {!entries.length && <p className="text-center text-gray-500 py-14">কোনো notification নেই</p>}
     {entries.map(e=> e.kind==='notice'
       ? <div key={e.key} className="m-2 bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow"><div className="flex gap-3"><span className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 bg-amber-400 text-[20px]">📢</span><div className="min-w-0 flex-1"><div className="flex items-center gap-2 flex-wrap"><span className="font-bold text-[16px]">{e.title}</span><span className="text-[10px] font-extrabold uppercase tracking-wide bg-amber-400 text-white px-2 py-0.5 rounded-full">Notice</span></div>{!!e.detail && <p className="text-gray-600 text-sm mt-1 break-words">{e.detail}</p>}<div className="text-gray-400 text-xs mt-1">{e.when}</div></div></div></div>
-      : <div key={e.key} className="m-2 bg-white rounded-2xl p-4 shadow"><div className="flex gap-3"><span className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${e.kind==='success' ? 'bg-green-100' : 'bg-red-100'}`}><I d={e.kind==='success' ? P.check : P.x} color={e.kind==='success' ? G : '#dc2626'} size={22}/></span><div className="min-w-0 flex-1"><div className="font-bold text-[16px] leading-snug">{e.title}</div>{!!e.detail && <p className="text-gray-500 text-sm mt-0.5 break-words">{e.detail}</p>}<div className="text-gray-400 text-xs mt-1">{e.when}</div></div></div></div>)}
+      : <div key={e.key} className="m-2 bg-white rounded-2xl p-4 shadow"><div className="flex gap-3"><span className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${e.kind==='success' || (e.kind==='adjustment' && e.pos) ? 'bg-green-100' : 'bg-red-100'}`}><I d={e.kind==='adjustment' ? (e.pos ? P.plus : 'M5 12h14') : e.kind==='success' ? P.check : P.x} color={e.kind==='success' || (e.kind==='adjustment' && e.pos) ? G : '#dc2626'} size={22}/></span><div className="min-w-0 flex-1"><div className="font-bold text-[16px] leading-snug">{e.title}</div>{!!e.detail && <p className="text-gray-500 text-sm mt-0.5 break-words">{e.detail}</p>}<div className="text-gray-400 text-xs mt-1">{e.when}</div></div></div></div>)}
     <button onClick={back} className="block mx-auto mt-3 bg-white rounded-full px-8 py-2.5 font-semibold shadow">Back</button></div>
 }
 /** wa.me wants the number in international format with no '+': a BD local

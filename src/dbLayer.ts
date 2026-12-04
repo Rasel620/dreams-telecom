@@ -24,7 +24,10 @@
 //                          app already generates). All Req fields stored as-is.
 //     notices/{id}         doc id = String(notice.id). Fields: title, text, date.
 //     adjustments/{id}     doc id = String(adj.id). Written by the staff app
-//                          app only; the user app never touches this collection.
+//                          only (manual balance adjustments, incl. Quick
+//                          Add). The user app READS its own entries (rules:
+//                          userPhone == own phone) so an admin balance
+//                          change shows in the user's History + feed.
 //     config/support       Helpline contacts { call, whatsapp, telegram,
 //                          facebook, youtube } — written by staff
 //                          (Settings tab), read by the Helpline page.
@@ -424,6 +427,22 @@ export function subscribeRequestsFor(phone: string, cb: (reqs: Req[]) => void, o
       err => onErr(err))
   }
   cb(load<Req[]>('dt_requests', []).filter(r => r.userPhone === phone))
+  return () => {}
+}
+
+export type Adj = { id: number; userPhone: string; amount: number; kind: 'main' | 'drive'; note: string; date: string; ts: number }
+
+/** The signed-in user's own admin balance adjustments (staff-written log).
+ *  Rules allow a user to read only entries whose userPhone is their own
+ *  phone; the query filters on exactly that field. */
+export function subscribeAdjustmentsFor(phone: string, cb: (adjs: Adj[]) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    const q = query(collection(db, 'adjustments'), where('userPhone', '==', phone))
+    return onSnapshot(q,
+      snap => cb(snap.docs.map(d => d.data() as Adj).sort((a, b) => b.ts - a.ts || b.id - a.id)),
+      err => onErr(err))
+  }
+  cb(load<Adj[]>('dt_adjustments', []).filter(a => a.userPhone === phone))
   return () => {}
 }
 
