@@ -61,6 +61,18 @@ function relTime(ts:number, fallback:string): string {
   return fallback
 }
 
+/** Best numeric timestamp for a request: the stored epoch `ts` when
+ *  present; legacy docs without one fall back to the request id (the
+ *  Date.now() number the doc was created with), then to parsing the
+ *  stored en-GB date string ("04/12/2026, 15:41:59"). 0 if none parse. */
+function reqTimeOf(r: Req): number {
+  if (r.ts && r.ts > 0) return r.ts
+  if (r.id > 1_000_000_000_000) return r.id
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})(?:,?\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/.exec((r.date || '').trim())
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] ?? 0), +(m[5] ?? 0), +(m[6] ?? 0)).getTime()
+  return 0
+}
+
 function load<T>(k:string, d:T):T { try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d }catch{ return d } }
 function save(k:string, v:unknown){ localStorage.setItem(k, JSON.stringify(v)) }
 const nowStr = () => new Date().toLocaleString('en-GB')
@@ -938,21 +950,30 @@ function Topup({operators, back, bal, done, say, verify, initNum, initAmt, conta
   // Airtel, 014/019 Banglalink, 015 Teletalk — shared prefixes resolve to
   // their primary owner via detectOperatorLabel, so 013 shows GP rather
   // than Skitto and 014 shows Banglalink rather than RYZE).
-  // Recent target numbers from the user's own past requests (Recharge,
-  // Drive, Regular Offer — any request that carried a target), most
-  // recent first, distinct, max 6. The requests prop is already the
-  // user's own feed, newest first — no extra query.
-  const recentNums = useMemo(()=>{
-    const seen = new Set<string>(); const out: string[] = []
+  // Type-to-match suggestions (Rasel's spec): while the user types, the
+  // numbers they sent Recharge / Drive / Regular Offer requests to in
+  // the last 30 days whose normalised 01… form starts with the typed
+  // digits — most recently used first, at most 3, in one row directly
+  // under the input. Nothing shows before 3 digits are typed, when
+  // nothing matches, or for the number already fully typed (tapping a
+  // suggestion fills it, which then excludes itself). The requests prop
+  // is already the user's own feed — no extra query.
+  const suggestions = useMemo(()=>{
+    const typed = normalizeMobile(num)
+    if(typed.length<3) return []
+    const cutoff = Date.now() - 30*24*60*60*1000
+    const latest = new Map<string, number>()
     for(const r of pastReqs ?? []){
       if(r.type!=='Recharge' && r.type!=='Drive' && r.type!=='Regular Offer') continue
-      const t = (r.target ?? '').trim()
-      if(!t || seen.has(t)) continue
-      seen.add(t); out.push(t)
-      if(out.length>=6) break
+      const t = normalizeMobile((r.target ?? '').trim())
+      if(t.length!==11 || !t.startsWith('01')) continue
+      const when = reqTimeOf(r)
+      if(!when || when<cutoff) continue
+      if(when>(latest.get(t) ?? 0)) latest.set(t, when)
     }
-    return out
-  },[pastReqs])
+    return [...latest.entries()].sort((a,b)=>b[1]-a[1]).map(([t])=>t)
+      .filter(t=>t.startsWith(typed) && t!==typed).slice(0,3)
+  },[pastReqs, num])
   const numNorm = normalizeMobile(num)
   const prefix = numNorm.slice(0,3)
   const numOk = numNorm.length===11 && RECHARGE_PREFIXES.includes(prefix)
@@ -975,7 +996,7 @@ function Topup({operators, back, bal, done, say, verify, initNum, initAmt, conta
     {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
       <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {detectedName?`• ${detectedName}`:''}</span><I d={P.plus} size={26}/></div>
       <div className="flex gap-2 mt-3 items-center"><span className="w-[46px] h-[46px] shrink-0 border border-gray-200 rounded-lg bg-white flex items-center justify-center overflow-hidden">{detectedLogo ? <img src={detectedLogo} alt={detectedName} className="max-w-[78%] max-h-[78%] object-contain"/> : <I d={P.phone} size={24} color="#9ca3af"/>}</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>{ if(contacts && contacts.length) setShowContacts(true); else say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
-      {recentNums.length>0 && <div className="mt-3"><div className="text-[13px] font-semibold text-gray-500 mb-1.5">সাম্প্রতিক নম্বর</div><div className="flex flex-wrap gap-1.5">{recentNums.map(n=>{ const lg = OPERATOR_LOGOS[detectOperatorLabel(n)]; return <button key={n} type="button" onClick={()=>setNum(n)} className="flex items-center gap-1.5 border border-gray-300 rounded-full pl-2 pr-3 py-1.5 text-sm font-semibold text-gray-700 bg-white active:scale-95">{lg && <img src={lg} alt="" className="h-4 w-4 object-contain"/>}{n}</button> })}</div></div>}
+      {suggestions.length>0 && <div className="mt-3 flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">{suggestions.map(n=>{ const lg = OPERATOR_LOGOS[detectOperatorLabel(n)]; return <button key={n} type="button" onClick={()=>setNum(n)} className="flex items-center gap-1.5 border border-gray-300 rounded-full pl-2 pr-3 py-1.5 text-sm font-semibold text-gray-700 bg-white active:scale-95 shrink-0">{lg && <img src={lg} alt="" className="h-4 w-4 object-contain"/>}{n}</button> })}</div>}
       {num.trim()!=='' && !numOk && <p className="text-red-600 text-[13px] font-semibold mt-2">নম্বরটি 11 digit হতে হবে এবং 013, 014, 015, 016, 017, 018 বা 019 দিয়ে শুরু হতে হবে</p>}
       <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>{ setAmt(e.target.value); setAmtTouched(true) }} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
       {[20,49,100,150].map(v=><button key={v} onClick={()=>{ setAmt(String(v)); setAmtTouched(true) }} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
