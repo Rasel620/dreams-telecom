@@ -687,7 +687,7 @@ export default function App(){
         <button onClick={()=>setContactPick(null)} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout} notifUnread={notifUnread}/>}
-    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices}/>}
+    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices} onRefresh={doRefresh} refreshing={refreshing}/>}
     {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)} operators={operators.filter(o=>o.active!==false)}/>}
     {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} pastReqs={requests} operators={operators} back={()=>go('home','home')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • Operator: ${op} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
     {route==='offers' && (regOp===null
@@ -835,11 +835,26 @@ function TopBar({phone, go, openDrawer}:{phone:string; go:(r:string)=>void; open
   </div>
 }
 function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:{bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; go:(r:string)=>void}){
-  const cards=[{label:'Main balance', amt:availMain(bal), hold:bal.holdMain ?? 0, bg:'#1e88e5', icon:P.wallet, show:showMain, toggle:()=>setShowMain(!showMain)}, {label:'Drive balance', amt:availDrive(bal), hold:bal.holdDrive ?? 0, bg:'#f5a623', icon:P.pkg, show:showDrive, toggle:()=>setShowDrive(!showDrive)}]
+  // Balance peek (Rasel's rule): balances stay hidden (৳***) by default;
+  // tapping the eye reveals the amount for 1.5 seconds ONLY, then it
+  // auto-hides. Each card has its own independent timer. Tapping while
+  // visible hides immediately and cancels the pending timer. On unmount
+  // the timers are cleared and both balances re-hidden, so no stray
+  // state update can fire after the cards leave the screen.
+  const peekTimers = useRef<{main?:number; drive?:number}>({})
+  const clearPeek = (k:'main'|'drive')=>{ const t = peekTimers.current[k]; if(t!==undefined){ window.clearTimeout(t); delete peekTimers.current[k] } }
+  useEffect(()=>()=>{ clearPeek('main'); clearPeek('drive'); setShowMain(false); setShowDrive(false) },[])
+  const peek = (k:'main'|'drive', show:boolean, set:(b:boolean)=>void)=>{
+    clearPeek(k)
+    if(show){ set(false); return }
+    set(true)
+    peekTimers.current[k] = window.setTimeout(()=>{ delete peekTimers.current[k]; set(false) }, 1500)
+  }
+  const cards=[{label:'Main balance', amt:availMain(bal), hold:bal.holdMain ?? 0, bg:'#1e88e5', icon:P.wallet, show:showMain, toggle:()=>peek('main', showMain, setShowMain)}, {label:'Drive balance', amt:availDrive(bal), hold:bal.holdDrive ?? 0, bg:'#f5a623', icon:P.pkg, show:showDrive, toggle:()=>peek('drive', showDrive, setShowDrive)}]
   return <div className="flex gap-3 overflow-x-auto no-scrollbar snap-x px-3 py-3">
     {cards.map(c=><div key={c.label} className="snap-center shrink-0 w-[86%] rounded-2xl text-white shadow-md overflow-hidden" style={{background:c.bg}}>
       <div className="p-4 pb-2"><div className="opacity-90"><I d={c.icon} size={30} color="#fff"/></div>
-      <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{c.show? c.amt : '***'} <button onClick={c.toggle}><I d={P.eye} size={24} color="#fff"/></button></div></div>
+      <div className="flex items-center justify-between mt-3"><div><div className="text-[15px]">{c.label}</div><div className="flex items-center gap-2 text-xl font-semibold">৳{c.show? c.amt : '***'} <button onClick={c.toggle} aria-label={c.show?'Balance লুকান':'Balance দেখান'}><I d={c.show? P.eye : P.eyeOff} size={24} color="#fff"/></button></div></div>
       <button onClick={()=>go('addbalance')} className="bg-white text-black font-semibold px-4 py-2 rounded-full text-[15px]">Add balance</button></div>
       </div>
       <div className="flex justify-between items-end"><button onClick={()=>go('transfer')} className="bg-[#0e9f8a] px-4 py-2 flex items-center gap-2 font-semibold"><I d={P.send} size={18} color="#fff"/> Transfer</button><span className="pr-4 pb-2 text-sm opacity-90">Balance</span></div>
@@ -870,11 +885,11 @@ function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?
  *  query), each row with a type icon in a small circle, amount and the
  *  usual status chip. Rows and the header link both open the full
  *  History page. */
-function RecentHist({hist, go}:{hist:Hist[]; go:(r:string)=>void}){
+function RecentHist({hist, go, onRefresh, refreshing}:{hist:Hist[]; go:(r:string)=>void; onRefresh:()=>void; refreshing:boolean}){
   const list = hist.slice(0,5)
   const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : '🕐'
   return <div>
-    <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg flex items-center gap-2">History <I d={P.refresh} size={20}/></h2><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">সব দেখুন</button></div>
+    <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg">History</h2><button onClick={onRefresh} disabled={refreshing} aria-label="Refresh" title="Refresh" className="ml-2 w-10 h-10 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center active:scale-95 disabled:opacity-70"><span className={refreshing ? 'animate-spin inline-flex' : 'inline-flex'}><I d={P.refresh} size={20} color={G}/></span></button><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">সব দেখুন</button></div>
     {!list.length ? <p className="px-4 py-6 text-center text-gray-400">এখনো কোনো request করা হয়নি</p> :
     <div className="divide-y bg-white">{list.map(h=><button key={h.id} onClick={()=>go('history')} className="group w-full px-4 py-3 flex items-center gap-3 text-left">
       <CircleBadge size={40}><span className="text-lg leading-none">{icon(h.type)}</span></CircleBadge>
@@ -906,14 +921,14 @@ function NoticeTicker({notices}:{notices:NoticeT[]}){
   if(!latest) return null
   return <div className="mx-3 mt-2 bg-amber-50 border border-amber-200 rounded-full overflow-hidden py-1.5"><div className="dt-marquee whitespace-nowrap inline-block"><span className="text-[13px] font-semibold text-amber-800">📢 {latest.title}{latest.text?` — ${latest.text}`:''}</span></div></div>
 }
-function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer, banners, notices}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void; banners:BannerItem[]; notices:NoticeT[]}){
+function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer, banners, notices, onRefresh, refreshing}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void; banners:BannerItem[]; notices:NoticeT[]; onRefresh:()=>void; refreshing:boolean}){
   return <div><TopBar phone={phone} go={go} openDrawer={openDrawer}/>
     <NoticeTicker notices={notices}/>
     <BannerCarousel items={banners}/>
     <BalanceCards bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} go={go}/>
     <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
     <QuickTiles items={['Recharge','Regular offer','Drive','Billpay']} go={go}/>
-    <RecentHist hist={hist} go={go}/>
+    <RecentHist hist={hist} go={go} onRefresh={onRefresh} refreshing={refreshing}/>
   </div>
 }
 function RechargePage({go, users, banners, operators}:{go:(r:string,t?:string)=>void; users:UserT[]; banners:BannerItem[]; operators:OperatorItem[]}){
@@ -1614,7 +1629,7 @@ function Drawer({phone, close, go, setDetail, logout, notifUnread}:{phone:string
   </div>
 }
 function BottomNav({tab, go, openDrawer, setTab}:{tab:string; go:(r:string,t?:string)=>void; openDrawer:()=>void; setTab:(t:string)=>void}){
-  const items=[{id:'home',label:'Home',d:P.home,r:'home'},{id:'recharge',label:'Recharge',d:P.send,r:'topup'},{id:'shop',label:'',d:P.cart,r:'shop'},{id:'tally',label:'Tally',d:P.book,r:'tally'},{id:'menu',label:'',d:P.menu,r:'menu'}]
+  const items=[{id:'home',label:'Home',d:P.home,r:'home'},{id:'recharge',label:'Recharge',d:P.send,r:'topup'},{id:'shop',label:'Shop',d:P.cart,r:'shop'},{id:'tally',label:'Tally',d:P.book,r:'tally'},{id:'menu',label:'Menu',d:P.menu,r:'menu'}]
   return <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] bg-white border-t border-gray-200 z-30 flex" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
     {items.map(it=>{ const active=tab===it.id; return <button key={it.id} onClick={()=>{ if(it.id==='menu'){openDrawer(); return} setTab(it.id); go(it.r, it.id)}} className="flex-1 flex flex-col items-center py-2 gap-0.5" style={active?{background:'#e6f9e8',borderRadius:10}:{}}><I d={it.d} size={26} color={G}/>{it.label && <span className="text-[13px] font-medium" style={{color:G}}>{it.label}</span>}</button>})}
   </nav>
