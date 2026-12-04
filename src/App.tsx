@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PAYMENT_METHOD_LOGOS } from './paymentLogos'
 import { APP_LOGO } from './appLogo'
+import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
 import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
@@ -176,6 +177,11 @@ export default function App(){
   const [topupSeed, setTopupSeed] = useState<{num:string; amt:string; nonce:number}>({ num:'', amt:'20', nonce:0 })
   const [contactPick, setContactPick] = useState<{apply:(n:string)=>void}|null>(null)
   const shopSynced = useRef(false)
+  // First-snapshot flags for the requests/notices feeds — the
+  // notification-sound effect uses them to tell "initial load" (stay
+  // silent) apart from "something new arrived" (chime).
+  const feedReqReady = useRef(false)
+  const feedNoticeReady = useRef(false)
   const [driveOp, setDriveOp] = useState<string|null>(null)
   const [regOp, setRegOp] = useState<string|null>(null)
   const [query, setQuery] = useState('')
@@ -229,8 +235,10 @@ export default function App(){
   useEffect(()=>{
     if(stage!=='app') return
     const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
-    const un1 = subscribeRequestsFor(phone, setRequests, onErr)
-    const un2 = subscribeNotices(setNotices, onErr)
+    feedReqReady.current = false
+    feedNoticeReady.current = false
+    const un1 = subscribeRequestsFor(phone, (list)=>{ feedReqReady.current = true; setRequests(list) }, onErr)
+    const un2 = subscribeNotices((list)=>{ feedNoticeReady.current = true; setNotices(list) }, onErr)
     const keep = <T,>(set: (v: T[]) => void) => (list: T[]) => { if (list.length) set(list) }
     const un4 = subscribeOperators(keep(setOperators), onErr)
     const un5 = subscribeOffers(keep(setRegOffers), onErr)
@@ -460,6 +468,25 @@ export default function App(){
     setNotifSeenAt(prev=>{ const v = Math.max(prev, t); save(`dt_notif_seen_${phone}`, v); return v })
   },[route, phone])
 
+  // ── Notification sound: chime when a NEW feed entry appears after the
+  // initial load — a request newly reaching Success/Rejected, or a new
+  // admin notice. The first snapshots of both feeds only establish the
+  // baseline of known entry keys, so opening the app never dings; one
+  // chime per snapshot however many entries arrived together.
+  const [sndOn, setSndOn] = useState<boolean>(()=>soundOn())
+  const toggleSound = ()=>{ setSndOn(prev=>{ const v = !prev; setSoundOn(v); return v }) }
+  const feedKeysRef = useRef<{ phone: string; keys: Set<string> } | null>(null)
+  useEffect(()=>{
+    if(stage!=='app') return
+    if(!feedReqReady.current || !feedNoticeReady.current) return
+    const cur = feedKeysRef.current
+    if(!cur || cur.phone!==phone){ feedKeysRef.current = { phone, keys: new Set(notifEntries.map(e=>e.key)) }; return }
+    const fresh = notifEntries.filter(e=>!cur.keys.has(e.key))
+    if(!fresh.length) return
+    fresh.forEach(e=>cur.keys.add(e.key))
+    playNotifChime()
+  },[notifEntries, stage, phone])
+
   // ---------- AUTH ----------
   if(stage==='boot'){
     return <div className="mx-auto w-full max-w-[430px] min-h-[100dvh] bg-white relative shadow-xl flex flex-col items-center justify-center gap-3"><Logo size={96}/><div className="text-[24px] font-extrabold" style={{color:G}}>DreamsTelecom</div><p className="text-gray-400 text-sm">Loading…</p></div>
@@ -539,7 +566,7 @@ export default function App(){
     {route==='shop' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))}/>}
-    {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')}/>}
+    {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')} sndOn={sndOn} onToggleSound={toggleSound}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
     {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} buyOffer={buyFromSearch} back={()=>go('home','home')}/>}
     {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} exists={(m)=>contacts.some(c=>normalizeMobile(c.mobile)===m)} add={(u)=>{ addContact(u); say('Contact সেভ হয়েছে'); go('recharge','recharge') }}/>}
@@ -1134,8 +1161,8 @@ function HistoryPage({hist, back, onRepeat}:{hist:Hist[]; back:()=>void; onRepea
  *  reject reason when the admin gave one) plus admin notices as visually
  *  distinct announcements. Opening this page marks everything as seen
  *  (handled by the App-level effect on the 'notice' route). */
-function NotificationPage({entries, back}:{entries:NotifEntry[]; back:()=>void}){
-  return <div className="bg-[#cfd4da] min-h-[100dvh] -mb-[76px] pb-6"><div className="bg-white text-center py-3 font-semibold text-xl" style={{color:G}}>Notification</div>
+function NotificationPage({entries, back, sndOn, onToggleSound}:{entries:NotifEntry[]; back:()=>void; sndOn:boolean; onToggleSound:()=>void}){
+  return <div className="bg-[#cfd4da] min-h-[100dvh] -mb-[76px] pb-6"><div className="bg-white py-3 px-12 relative flex items-center justify-center"><span className="font-semibold text-xl" style={{color:G}}>Notification</span><button onClick={onToggleSound} aria-label={sndOn ? 'Notification sound on' : 'Notification sound off'} title={sndOn ? 'Sound on' : 'Sound off'} className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-[19px] leading-none">{sndOn ? '🔔' : '🔕'}</button></div>
     {!entries.length && <p className="text-center text-gray-500 py-14">কোনো notification নেই</p>}
     {entries.map(e=> e.kind==='notice'
       ? <div key={e.key} className="m-2 bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow"><div className="flex gap-3"><span className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 bg-amber-400 text-[20px]">📢</span><div className="min-w-0 flex-1"><div className="flex items-center gap-2 flex-wrap"><span className="font-bold text-[16px]">{e.title}</span><span className="text-[10px] font-extrabold uppercase tracking-wide bg-amber-400 text-white px-2 py-0.5 rounded-full">Notice</span></div>{!!e.detail && <p className="text-gray-600 text-sm mt-1 break-words">{e.detail}</p>}<div className="text-gray-400 text-xs mt-1">{e.when}</div></div></div></div>
