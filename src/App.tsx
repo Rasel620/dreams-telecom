@@ -4,6 +4,7 @@ import { APP_LOGO } from './appLogo'
 import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
+import { BILLER_LOGOS } from './billerLogos'
 import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addCustomer, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteCustomer, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateKhata, migrateLegacyTally, normalizeCustomers, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeCustomers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateCustomer, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type KhataCustomer, type OfferItem, type OperatorItem, type PayMethodItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
@@ -33,13 +34,26 @@ const toOffer = (o: OfferItem, kind: string): Offer => ({ id: o.id, op: o.op, ti
 /** What the user actually pays for an offer: price minus discount, never below 0. */
 const effPrice = (o: { price: number; discount?: number }) => Math.max(0, o.price - (o.discount ?? 0))
 
-/** '2026-12' (a month input's value) → 'December 2026' for request details. */
-const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December']
-function fmtMonth(v: string): string {
+/** Billpay month label: '2026-12' → 'ডিসেম্বর ২০২৬' (Bangla month name +
+ *  Bangla-digit year; BN_MONTHS / bnNum are defined with the Khata
+ *  section below and only read at render time). The stored billMonth
+ *  stays 'YYYY-MM'. */
+function bnMonthLabel(v: string): string {
   const m = /^(\d{4})-(\d{2})$/.exec(v.trim())
   if (!m) return v
-  const name = MONTH_NAMES[Number(m[2]) - 1]
-  return name ? `${name} ${m[1]}` : v
+  const name = BN_MONTHS[Number(m[2]) - 1]
+  return name ? `${name} ${bnNum(m[1])}` : v
+}
+/** The last 12 months (current first) as selector options. */
+function recentMonths(): { value: string; label: string }[] {
+  const out: { value: string; label: string }[] = []
+  const now = new Date()
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
+    const v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    out.push({ value: v, label: bnMonthLabel(v) })
+  }
+  return out
 }
 
 /** Notification feed entry: a finished request's outcome, or an admin
@@ -778,11 +792,19 @@ export default function App(){
       ? <OfferChooser title="Drive" operators={operators} items={driveOffers} back={()=>go('home','home')} pick={(name)=>setDriveOp(name)}/>
       : <OperatorOfferList key={'drive-'+driveOp} title="Drive" op={driveOp} operators={operators} offers={driveOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===driveOp.trim().toLowerCase()).map(o=>toOffer(o,'Drive'))} back={()=>setDriveOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Drive','drive')} useDrive/>)}
     {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} phone={phone} pay={(t,amt,acc,extra)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>{
-      const parts = [`Account ${acc}`, `৳${amt}`]
-      if(extra.month) parts.push(`Bill month: ${fmtMonth(extra.month)}`)
-      if(extra.meterType) parts.push(`Meter: ${extra.meterType}`)
-      if(extra.smsNumber) parts.push(`SMS: ${extra.smsNumber}`)
-      submitRequest({ type:'Billpay', title:t, detail:parts.join(' • '), amount:amt, kind:'main', account:acc, billMonth: extra.month || undefined, meterType: extra.meterType || undefined, smsNumber: extra.smsNumber || undefined })
+      // Payload stays inside the rules' request-create whitelist (S1):
+      // bill number → account, mobile → smsNumber, month → billMonth,
+      // and the optional note rides in the detail text (there is no
+      // whitelisted note field — Dreams Desk and History both show the
+      // detail). No meterType any more: Prepaid/Postpaid are separate
+      // biller entries now, so the chosen biller's title carries it.
+      const parts = [`Bill no: ${acc}`, `৳${amt}`]
+      if(extra.month) parts.push(`Month: ${bnMonthLabel(extra.month)}`)
+      if(extra.smsNumber) parts.push(`Mobile: ${extra.smsNumber}`)
+      if(extra.note) parts.push(`Note: ${extra.note}`)
+      submitRequest({ type:'Billpay', title:t, detail:parts.join(' • '), amount:amt, kind:'main', account:acc,
+        ...(extra.month ? { billMonth: extra.month } : {}),
+        ...(extra.smsNumber ? { smsNumber: extra.smsNumber } : {}) })
     })} say={say}/>}
     {route==='addbalance' && <AddBalance methods={payMethods.filter(p=>p.active===true)} back={()=>go('home','home')} pick={(m)=>{setPayMethodItem(m); go('payform')}}/>}
     {route==='payform' && payMethodItem && <AddBalancePay method={payMethodItem} back={()=>go('addbalance')} say={say} goHome={()=>go('home','home')} submit={(amt,senderNumber,trxId,done)=>{
@@ -1239,19 +1261,32 @@ function billerIconOf(b: BillerItem): string {
   const hay = (b.op + ' ' + b.title).toLowerCase()
   return /electric|palli|desco|dpdc|nesco|bijli/.test(hay) ? '⚡' : /gas|titas/.test(hay) ? '🔥' : /water|wasa|pani/.test(hay) ? '💧' : /internet|broadband|wifi/.test(hay) ? '🌐' : '🧾'
 }
-/** Guided bill-pay flow, modelled on how bKash/Nagad present bill
- *  payment: pick a biller (chooser), then ধাপ ১ — one clean form card
- *  (account/meter with the last-used number remembered per biller,
- *  bill month, Prepaid/Postpaid pills, amount, SMS number prefilled
- *  with the user's own mobile) behind a sticky "পরিশোধ: ৳X / Next"
- *  bar — then ধাপ ২ — a receipt-style review; Confirm opens the
- *  existing PIN modal and the request submits exactly as before
- *  (same fields, same detail text, same hold). */
-function Billpay({back, bal, pay, say, billers, phone}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string,extra:{month:string;meterType:string;smsNumber:string})=>void; say:(m:string)=>void; billers:BillerItem[]; phone:string}){
+/** A biller's official logo (looked up by its logoKey) shown at the
+ *  given size, or — for billers without one, e.g. admin-added ones —
+ *  the category emoji in a circular badge, as before. */
+function BillerMark({b, size}:{b:BillerItem; size:number}){
+  const logo = BILLER_LOGOS[b.logoKey || '']
+  if(logo) return <img src={logo} alt={b.title} style={{width:size, height:size}} className="object-contain shrink-0"/>
+  return <CircleBadge size={size}><span style={{fontSize: Math.round(size*0.46)}} className="leading-none">{billerIconOf(b)}</span></CircleBadge>
+}
+/** Guided bill-pay flow, following the reference bill-pay screens:
+ *  pick a biller from a logo grid (chooser), then ধাপ ১ — one clean
+ *  form card collecting exactly Bill number, Bill amount, Mobile
+ *  number, Note (optional) and Month Name (a selector of the last 12
+ *  months in Bangla, current month preselected) — behind a sticky
+ *  "পরিশোধ: ৳X / Next" bar — then ধাপ ২ — a receipt-style review;
+ *  Confirm opens the existing PIN modal and the request submits with
+ *  the same hold as before. Prepaid/Postpaid are separate biller
+ *  entries (e.g. "Palli Bidyut (prepaid)"), so there is no meter-type
+ *  question in the form — the chosen biller carries the type. The
+ *  bill number is remembered per biller and the mobile number is
+ *  prefilled with the user's own mobile. */
+function Billpay({back, bal, pay, say, billers, phone}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string,extra:{month:string;smsNumber:string;note:string})=>void; say:(m:string)=>void; billers:BillerItem[]; phone:string}){
+  const monthOptions = useMemo(recentMonths, [])
   const [sel,setSel]=useState<BillerItem|null>(null); const [step,setStep]=useState(1)
   const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
-  const [month,setMonth]=useState(''); const [meter,setMeter]=useState(''); const [sms,setSms]=useState(phone)
-  const [touched,setTouched]=useState<{acc?:boolean; amt?:boolean}>({})
+  const [month,setMonth]=useState(monthOptions[0].value); const [note,setNote]=useState(''); const [sms,setSms]=useState(phone)
+  const [touched,setTouched]=useState<{acc?:boolean; amt?:boolean; sms?:boolean}>({})
   // Last account/meter number this user paid each biller with, kept in
   // localStorage keyed by user phone + biller id, so coming back to the
   // same biller prefills it (and offers it as an "আগের নম্বর" chip).
@@ -1259,30 +1294,31 @@ function Billpay({back, bal, pay, say, billers, phone}:{back:()=>void; bal:Bal; 
   const lastAccFor = (b: BillerItem): string => load<Record<string,string>>('dt_bill_last_acc', {})[lastAccKey(b)] ?? ''
   const rememberAcc = (b: BillerItem, value: string) => { const all = load<Record<string,string>>('dt_bill_last_acc', {}); all[lastAccKey(b)] = value; save('dt_bill_last_acc', all) }
   const pick = (b: BillerItem) => { setSel(b); setStep(1); setTouched({}); setAcc(lastAccFor(b)) }
-  if(!sel) return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=> <button key={b.id} onClick={()=>pick(b)} className="group cursor-pointer w-full bg-white rounded-2xl shadow-sm border p-4 text-left flex items-center gap-3"><CircleBadge size={48}><span className="text-[22px] leading-none">{billerIconOf(b)}</span></CircleBadge><span className="min-w-0"><span className="block font-bold">{b.title}</span><span className="block text-sm text-gray-500">{b.op} • Pay from main balance</span></span></button>)}</div></div>
+  if(!sel) return <div><Head title="Billpay" back={back}/><div className="p-3 grid grid-cols-3 gap-2.5">{billers.map(b=> <button key={b.id} onClick={()=>pick(b)} className="group cursor-pointer bg-white rounded-2xl shadow-sm border border-gray-200 p-3 flex flex-col items-center justify-center gap-2 text-center min-h-[132px]"><BillerMark b={b} size={56}/><span className="min-w-0"><span className="block font-bold text-[13px] leading-tight">{b.title}</span><span className="block text-[11px] text-gray-400 mt-0.5">{b.op}</span></span></button>)}</div></div>
   const lastAcc = lastAccFor(sel)
   const smsTrim = sms.trim()
   const smsCheck = smsTrim ? validateTargetNumber(smsTrim) : null
-  const smsError = smsCheck && !smsCheck.ok ? smsCheck.error : ''
+  const smsInvalid = !(smsCheck && smsCheck.ok)
+  const smsError = !touched.sms ? '' : smsTrim === '' ? 'Mobile নম্বরটি দিন' : (smsCheck && !smsCheck.ok ? smsCheck.error : '')
   const accInvalid = acc.trim() === ''
   const amtInvalid = amt.trim() === '' || !Number.isFinite(+amt) || +amt <= 0
-  const formOk = !accInvalid && !amtInvalid && !smsError
+  const formOk = !accInvalid && !amtInvalid && !smsInvalid
   const confirm = () => {
-    let smsNumber = ''
-    if(smsTrim){ const v = validateTargetNumber(smsTrim); if(!v.ok){ say('Confirmation SMS নম্বরটি সঠিক নয় — ' + v.error); setStep(1); return } smsNumber = v.number }
+    const v = validateTargetNumber(smsTrim)
+    if(!v.ok){ say('Mobile নম্বরটি সঠিক নয় — ' + v.error); setStep(1); return }
     rememberAcc(sel, acc.trim())
-    pay(sel.title, +amt, acc, { month, meterType: meter, smsNumber })
+    pay(sel.title, +amt, acc, { month, smsNumber: v.number, note: note.trim() })
   }
   const reviewRows: [string, string][] = [
     ['Biller', sel.title],
-    ['Account / Meter', acc],
-    ['বিলের মাস', month ? fmtMonth(month) : '—'],
-    ['Meter type', meter || '—'],
-    ['SMS নম্বর', smsTrim ? (smsCheck && smsCheck.ok ? smsCheck.number : smsTrim) : '—'],
+    ['Bill number', acc],
+    ['Mobile number', smsCheck && smsCheck.ok ? smsCheck.number : smsTrim],
+    ['Month', bnMonthLabel(month)],
+    ['Note', note.trim() || '—'],
   ]
   return <div className="pb-28"><Head title="Billpay" back={step===2 ? ()=>setStep(1) : ()=>setSel(null)}/>
     <div className="mx-3 mt-3 bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex items-center gap-3">
-      <CircleBadge size={52}><span className="text-[24px] leading-none">{billerIconOf(sel)}</span></CircleBadge>
+      <BillerMark b={sel} size={52}/>
       <div className="min-w-0">
         <div className="font-bold leading-tight truncate">{sel.title}</div>
         <div className="text-sm text-gray-500">{sel.op} • Main balance: ৳{availMain(bal)}</div>
@@ -1291,23 +1327,15 @@ function Billpay({back, bal, pay, say, billers, phone}:{back:()=>void; bal:Bal; 
     </div>
     {step===1 && <div className="m-3 bg-white rounded-2xl shadow p-5 space-y-4">
       <div>
-        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.hash} size={16}/> Account / Meter নম্বর</label>
-        <input value={acc} onChange={e=>setAcc(e.target.value)} onBlur={()=>setTouched(t=>({...t, acc:true}))} placeholder="Account / meter number" className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.hash} size={16}/> Bill number</label>
+        <input value={acc} onChange={e=>setAcc(e.target.value)} onBlur={()=>setTouched(t=>({...t, acc:true}))} placeholder="Bill number" className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/>
         {!!lastAcc && lastAcc!==acc && <button type="button" onClick={()=>setAcc(lastAcc)} className="mt-2 inline-flex items-center gap-1.5 border rounded-full pl-2.5 pr-3 py-1.5 text-sm font-semibold active:scale-95" style={{borderColor:G, color:G}}><I d={P.clock} size={14}/> আগের নম্বর: {lastAcc}</button>}
         {touched.acc && accInvalid
-          ? <p className="text-red-600 text-[13px] font-semibold mt-1.5">Account / meter নম্বরটি দিন</p>
+          ? <p className="text-red-600 text-[13px] font-semibold mt-1.5">Bill নম্বরটি দিন</p>
           : <p className="text-[13px] text-gray-400 mt-1.5">আপনার বিলের কাগজে থাকা নম্বরটি দিন</p>}
       </div>
       <div>
-        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.calendar} size={16}/> বিলের মাস</label>
-        <input value={month} onChange={e=>setMonth(e.target.value)} type="month" className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 bg-white"/>
-      </div>
-      <div>
-        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.zap} size={16}/> Meter type <span className="text-gray-400 font-normal">(যদি প্রযোজ্য হয়)</span></label>
-        <div className="flex gap-2 mt-1.5">{['Prepaid','Postpaid'].map(mt=> <button key={mt} type="button" onClick={()=>setMeter(meter===mt?'':mt)} className="flex-1 font-bold rounded-full py-2.5 border-2 border-gray-300 text-gray-600 bg-white active:scale-95 transition" style={meter===mt ? {background:G, borderColor:G, color:'#fff'} : {}}>{mt}</button>)}</div>
-      </div>
-      <div>
-        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.wallet} size={16}/> Amount</label>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.wallet} size={16}/> Bill amount</label>
         <div className="relative mt-1.5">
           <span className="absolute left-4 top-1/2 -translate-y-1/2 font-extrabold text-gray-500 text-lg">৳</span>
           <input value={amt} onChange={e=>setAmt(e.target.value)} onBlur={()=>setTouched(t=>({...t, amt:true}))} placeholder="0" inputMode="numeric" className="w-full border border-gray-300 rounded-xl pl-9 pr-4 py-3 text-lg font-bold"/>
@@ -1317,9 +1345,21 @@ function Billpay({back, bal, pay, say, billers, phone}:{back:()=>void; bal:Bal; 
           : <p className="text-[13px] text-gray-400 mt-1.5">বিলের পরিমাণ হুবহু দিন</p>}
       </div>
       <div>
-        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.message} size={16}/> SMS যাবে এমন নম্বর</label>
-        <div className="flex gap-2 mt-1.5 items-center"><input value={sms} onChange={e=>setSms(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={setSms} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
-        {!!smsError && <p className="text-red-600 text-[13px] font-semibold mt-1.5">নম্বরটি সঠিক নয় — {smsError}</p>}
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.smartphone} size={16}/> Mobile number</label>
+        <div className="flex gap-2 mt-1.5 items-center"><input value={sms} onChange={e=>setSms(e.target.value)} onBlur={()=>setTouched(t=>({...t, sms:true}))} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={setSms} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
+        {!!smsError
+          ? <p className="text-red-600 text-[13px] font-semibold mt-1.5">{smsError}</p>
+          : <p className="text-[13px] text-gray-400 mt-1.5">বিলের confirmation SMS এই নম্বরে যাবে</p>}
+      </div>
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.notes} size={16}/> Note <span className="text-gray-400 font-normal">(optional)</span></label>
+        <input value={note} onChange={e=>setNote(e.target.value)} placeholder="Note" className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/>
+      </div>
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.calendar} size={16}/> Month Name</label>
+        <select value={month} onChange={e=>setMonth(e.target.value)} className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 bg-white text-[16px]">
+          {monthOptions.map(m=> <option key={m.value} value={m.value}>{m.label}</option>)}
+        </select>
       </div>
     </div>}
     {step===2 && <div className="m-3 bg-white rounded-2xl shadow p-5">

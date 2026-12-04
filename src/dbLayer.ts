@@ -813,14 +813,15 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
 //   operators/{slug}   { name, logoKey, active, order }
 //   offers/{id}        { op, title, price, discount, validity, category?, active, order }  (Regular)
 //   drivePacks/{id}    { op, title, price, discount, validity, category?, active, order }  (Drive)
-//   billers/{id}       { op, title, active, order }
+//   billers/{id}       { op, title, logoKey, active, order }  (logoKey may
+//                        be absent on admin-added billers → emoji badge)
 //   payMethods/{slug}  { name, number, active, order }  (number = the receiving
 //                        number users send money to; '' = not set yet)
 //   banners/{id}       { text, bg, active, order }
 
 export type OperatorItem = { slug: string; name: string; logoKey: string; active: boolean; order: number }
 export type OfferItem = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; active: boolean; order: number }
-export type BillerItem = { id: number; op: string; title: string; active: boolean; order: number }
+export type BillerItem = { id: number; op: string; title: string; logoKey: string; active: boolean; order: number }
 export type PayMethodItem = { slug: string; name: string; number: string; active: boolean; order: number }
 export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
 
@@ -1099,10 +1100,13 @@ export const BUILTIN_DRIVE: OfferItem[] = [
   { id: 426, op: 'Skitto', title: 'Drive: Combo Pack 25GB + 500 min', price: 679, discount: 0, validity: '30 days', category: 'Combo', active: true, order: 129 },
 ]
 export const BUILTIN_BILLERS: BillerItem[] = [
-  { id: 1, op: 'Electricity', title: 'Palli Bidyut Bill Pay', active: true, order: 0 },
-  { id: 2, op: 'Gas', title: 'Titas Gas Bill Pay', active: true, order: 1 },
-  { id: 3, op: 'Water', title: 'WASA Bill Pay', active: true, order: 2 },
-  { id: 4, op: 'Internet', title: 'Broadband Bill Pay', active: true, order: 3 },
+  { id: 5, op: 'Electricity', title: 'Palli Bidyut (prepaid)', logoKey: 'palli-bidyut', active: true, order: 0 },
+  { id: 6, op: 'Electricity', title: 'Palli Bidyut (Postpaid)', logoKey: 'palli-bidyut', active: true, order: 1 },
+  { id: 7, op: 'Internet', title: 'Amber IT (internet)', logoKey: 'amber-it', active: true, order: 2 },
+  { id: 1, op: 'Electricity', title: 'Palli Bidyut Bill Pay', logoKey: 'palli-bidyut', active: true, order: 3 },
+  { id: 2, op: 'Gas', title: 'Titas Gas Bill Pay', logoKey: '', active: true, order: 4 },
+  { id: 3, op: 'Water', title: 'WASA Bill Pay', logoKey: '', active: true, order: 5 },
+  { id: 4, op: 'Internet', title: 'Broadband Bill Pay', logoKey: '', active: true, order: 6 },
 ]
 const PAYMETHOD_NAMES = ['Rocket Personal', 'Nagad Personal', 'Upay Personal', 'bKash Personal', 'bKash Agent', 'Nagad Agent', 'Rocket Agent', 'Bangla QR', 'Cellfin', 'bKash Manual', 'Islami Bank', 'DBBL']
 export const BUILTIN_PAYMETHODS: PayMethodItem[] = PAYMETHOD_NAMES.map((name, i) => ({ slug: slugify(name), name, number: '', active: true, order: i }))
@@ -1180,7 +1184,7 @@ export function subscribeDrivePacks(cb: (items: OfferItem[]) => void, onErr: (e:
 }
 export function subscribeBillers(cb: (items: BillerItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<BillerItem>('billers', BUILTIN_BILLERS,
-    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ id: Number(id), op: (d.op as string) ?? '', title: (d.title as string) ?? '', logoKey: (d.logoKey as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribePayMethods(cb: (items: PayMethodItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<PayMethodItem>('payMethods', BUILTIN_PAYMETHODS,
@@ -1206,7 +1210,7 @@ export async function ensureCatalogSeed(): Promise<void> {
     { col: 'operators', docs: BUILTIN_OPERATORS.map(o => ({ id: o.slug, data: { name: o.name, logoKey: o.logoKey, active: o.active, order: o.order } })) },
     { col: 'offers', docs: BUILTIN_OFFERS.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, discount: o.discount ?? 0, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
     { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, discount: o.discount ?? 0, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
-    { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, active: b.active, order: b.order } })) },
+    { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, logoKey: b.logoKey, active: b.active, order: b.order } })) },
     { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, number: p.number, active: p.active, order: p.order } })) },
     { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },
   ]
