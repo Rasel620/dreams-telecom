@@ -4,7 +4,7 @@ import { APP_LOGO } from './appLogo'
 import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addCustomer, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteCustomer, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateKhata, migrateLegacyTally, normalizeCustomers, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeCustomers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateCustomer, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type KhataCustomer, type OfferItem, type OperatorItem, type PayMethodItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -112,6 +112,13 @@ const P = {
   hash:'M4 9h16 M4 15h16 M10 3 8 21 M16 3l-2 18',
   calendar:'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 10h18 M16 2v4 M8 2v4',
   zap:'M13 2 3 14h7l-1 8 10-12h-7l1-8z',
+  edit:'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z M15 5l4 4',
+  dots:'M12 5h.01 M12 12h.01 M12 19h.01',
+  trash:'M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2 M10 11v6 M14 11v6',
+  download:'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3',
+  pin:'M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  chevR:'M9 18l6-6-6-6',
+  notes:'M4 6h16 M4 12h16 M4 18h10',
 }
 function Logo({size=64}:{size?:number}){ return <div style={{width:size,height:size,borderRadius:'50%',background:'#fff',border:'3px solid #7dd3fc',flexShrink:0,overflow:'hidden'}}><img src={APP_LOGO} alt="DreamsTelecom" style={{width:'100%',height:'100%',objectFit:'cover',display:'block'}}/></div> }
 /** One lifted + green-ring look for every pointer state of a circular
@@ -246,6 +253,7 @@ export default function App(){
   const [adjustments, setAdjustments] = useState<Adj[]>([])
   const [shop, setShop] = useState(()=>load('dt_shop',''))
   const [tally, setTally] = useState<TallyEntry[]>(()=>normalizeTallyEntries(load('dt_tally',[])))
+  const [customers, setCustomers] = useState<KhataCustomer[]>(()=>normalizeCustomers(load('dt_customers',[])))
   const [contacts, setContacts] = useState<UserT[]>(()=>load('dt_contacts', []))
   const [operators, setOperators] = useState<OperatorItem[]>(BUILTIN_OPERATORS)
   const [regOffers, setRegOffers] = useState<OfferItem[]>(BUILTIN_OFFERS)
@@ -335,7 +343,7 @@ export default function App(){
   },[refreshing])
 
   useEffect(()=>save('dt_history',hist),[hist])
-  useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally])
+  useEffect(()=>save('dt_shop',shop),[shop]); useEffect(()=>save('dt_tally',tally),[tally]); useEffect(()=>save('dt_customers',customers),[customers])
   useEffect(()=>save('dt_contacts',contacts),[contacts])
 
   // Firebase auth stage machine: boot -> login | devicePin | changePin | app
@@ -410,7 +418,17 @@ export default function App(){
     // the same top-up with staff rights on its start.
     void ensureCatalogSeed().catch(e => console.error('Catalogue top-up failed', e))
     void migrateLegacyTally(phone)
+    // Khata migration: link pre-customer tally entries to customers by
+    // name (one-time, idempotent — see dbLayer.migrateKhata). Runs
+    // before the feeds below subscribe; in Firebase mode the live
+    // subscriptions echo the migrated data when it lands.
+    void migrateKhata(phone)
     const un11 = subscribeTally(phone, (list)=>{ if(list.length) setTally(list) }, softErr('tally'))
+    // Khata customers: NON-core like the tally — a failure (e.g. rules
+    // not yet republished for the customers subcollection) degrades
+    // only this feed via softErr; the page still shows legacy entries
+    // grouped by name, so nothing is ever hidden.
+    const un14 = subscribeCustomers(phone, setCustomers, softErr('customers'))
     // Own admin balance adjustments: NON-core like the tally — a failure
     // (e.g. rules not yet republished) degrades only this feed via softErr
     // and can never block or banner anything else (U1 isolation pattern).
@@ -418,7 +436,7 @@ export default function App(){
     // Quick Links settings ride the config/support doc: NON-core, so a
     // failure just leaves every link visible (the all-ON default state).
     const un13 = subscribeQuickLinks(setQuickLinks, softErr('quickLinks'))
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13() }
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13(); un14() }
   },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -457,6 +475,32 @@ export default function App(){
   const removeTally = (id:string)=>{
     setTally(prev=>prev.filter(t=>t.id!==id))
     void deleteTallyEntry(phone, id).catch(err=>console.error(err))
+  }
+  // ── Khata customers (Firestore-synced, optimistic like the tally) ──
+  const addCustomerH = (draft:{ name:string; phone?:string; address?:string }): KhataCustomer=>{
+    const now = Date.now()
+    const c: KhataCustomer = { id: String(now), name: draft.name, phone: draft.phone, address: draft.address, createdAt: now, updatedAt: now }
+    setCustomers(prev=>[c, ...prev])
+    void addCustomer(phone, c).catch(err=>console.error(err))
+    return c
+  }
+  const editCustomerH = (id:string, patch: Partial<KhataCustomer>)=>{
+    setCustomers(prev=>prev.map(c=> c.id===id ? { ...c, ...patch, updatedAt: Date.now() } : c))
+    void updateCustomer(phone, id, patch).catch(err=>console.error(err))
+  }
+  const removeCustomerH = (id:string)=>{
+    const doomed = tally.filter(t=>t.customerId===id)
+    setCustomers(prev=>prev.filter(c=>c.id!==id))
+    setTally(prev=>prev.filter(t=>t.customerId!==id))
+    void deleteCustomer(phone, id).catch(err=>console.error(err))
+    doomed.forEach(t=> void deleteTallyEntry(phone, t.id).catch(err=>console.error(err)))
+  }
+  /** Turns a legacy by-name entry group into a real customer: creates
+   *  the customer and stamps its id onto the group's entries. */
+  const materializeCustomer = async (name:string, phoneNum:string|undefined, entryIds:string[]): Promise<string>=>{
+    const c = addCustomerH({ name, phone: phoneNum })
+    entryIds.forEach(id=> editTally(id, { customerId: c.id }))
+    return c.id
   }
 
   // ── Topup entry points (saved contact, repeat recharge): the number is
@@ -749,8 +793,8 @@ export default function App(){
       if(dup){ say('এই Transaction ID দিয়ে আগেই একটি request করা হয়েছে।'); return }
       requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })
     }}/>}
-    {route==='shop' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
-    {route==='tally' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
+    {route==='shop' && <KhataPage shop={shop} setShop={handleShopName} tally={tally} customers={customers} onAddCustomer={addCustomerH} onEditCustomer={editCustomerH} onDeleteCustomer={removeCustomerH} onAddEntry={addTally} onDeleteEntry={removeTally} onMaterialize={materializeCustomer} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
+    {route==='tally' && <KhataPage shop={shop} setShop={handleShopName} tally={tally} customers={customers} onAddCustomer={addCustomerH} onEditCustomer={editCustomerH} onDeleteCustomer={removeCustomerH} onAddEntry={addTally} onDeleteEntry={removeTally} onMaterialize={materializeCustomer} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))} onRefresh={doRefresh} refreshing={refreshing}/>}
     {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')} sndOn={sndOn} onToggleSound={toggleSound}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
@@ -1422,52 +1466,319 @@ function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem
     }} className="w-full bg-white text-[#222] font-extrabold tracking-wide py-4 text-[16px] shadow-[0_-2px_10px_rgba(0,0,0,0.12)]">Submit Request</button>
   </div>
 }
-function ShopPage({shop, setShop, tally, onAddTally, onEditTally, onDeleteTally, say, userName, userPhone}:{shop:string; setShop:(s:string)=>void; tally:TallyEntry[]; onAddTally:(d:Omit<TallyEntry,'id'|'at'>)=>void; onEditTally:(id:string, patch:Partial<TallyEntry>)=>void; onDeleteTally:(id:string)=>void; say:(m:string)=>void; userName:string; userPhone:string}){
-  const [name,setName]=useState(shop); const [c,setC]=useState(''); const [cp,setCp]=useState(''); const [amt,setAmt]=useState(''); const [note,setNote]=useState('')
-  const [editId,setEditId]=useState(''); const [editKind,setEditKind]=useState<'Due'|'Payment'>('Due'); const [delId,setDelId]=useState('')
-  const total = tally.reduce((s,t)=> s + (t.kind==='Due' ? t.amount : -t.amount), 0)
-  const headTitle = shop || userName || userPhone
-  // Per-customer totals: how much each customer still owes overall.
-  const byCustomer = useMemo(()=>{
-    const m = new Map<string, { due:number; paid:number }>()
-    for(const t of tally){ const cur = m.get(t.name) ?? { due:0, paid:0 }; if(t.kind==='Due') cur.due += t.amount; else cur.paid += t.amount; m.set(t.name, cur) }
-    return Array.from(m.entries()).map(([n,v])=>({ name:n, ...v, remaining: v.due - v.paid }))
-  },[tally])
-  const resetForm = ()=>{ setC(''); setCp(''); setAmt(''); setNote(''); setEditId(''); setEditKind('Due') }
-  const startEdit = (t:TallyEntry)=>{ setEditId(t.id); setC(t.name); setCp(t.phone ?? ''); setAmt(String(t.amount)); setNote(t.note ?? ''); setEditKind(t.kind) }
-  const addEntry = (kind:'Due'|'Payment')=>{
-    if(!c.trim()){ say('Customer-এর নাম দিন'); return }
-    if(!amt || +amt<=0){ say('Amount দিন'); return }
-    onAddTally({ name: c.trim(), phone: cp.trim() || undefined, amount: +amt, kind, note: note.trim() || undefined })
-    resetForm(); say(kind==='Due' ? 'Due entry যোগ হয়েছে' : 'Payment সেভ হয়েছে')
+// ── Khata (Tally) — customer-wise digital ledger (দিলাম/পেলাম) ─────────────
+// Modelled on the reference khata app: shop-name gate → ledger home
+// (মোট পাবো / মোট দেবো cards, search, customer list, Net Balance bar)
+// → customer page (দিলাম/পেলাম entry form) → per-customer report with
+// running balances and a CSV download. Pure হিসাব: it never touches the
+// account's Main/Drive balance — no holds, no requests.
+const BN_DIGITS = '০১২৩৪৫৬৭৮৯'
+const bnNum = (v: string | number): string => String(v).replace(/\d/g, d => BN_DIGITS[Number(d)])
+const BN_MONTHS = ['জানুয়ারি','ফেব্রুয়ারি','মার্চ','এপ্রিল','মে','জুন','জুলাই','আগস্ট','সেপ্টেম্বর','অক্টোবর','নভেম্বর','ডিসেম্বর']
+/** Khata money format (reference style): ৳5,400.00 — sign prefix when negative. */
+const fmtTk = (n: number): string => `${n < 0 ? '−' : ''}৳${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+/** Bangla relative time for last-activity labels: '১ ঘণ্টা আগে' style. */
+function relTimeBn(ts: number): string {
+  if (!ts) return ''
+  const diff = Date.now() - ts
+  if (diff < 60_000) return 'এখনই'
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 60) return `${bnNum(mins)} মিনিট আগে`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${bnNum(hrs)} ঘণ্টা আগে`
+  const days = Math.floor(hrs / 24)
+  if (days < 7) return `${bnNum(days)} দিন আগে`
+  const weeks = Math.floor(days / 7)
+  if (weeks < 5) return `${bnNum(weeks)} সপ্তাহ আগে`
+  const months = Math.floor(days / 30.44)
+  if (months < 12) return `${bnNum(months)} মাস আগে`
+  return `${bnNum(Math.floor(months / 12))} বছর আগে`
+}
+function fmtDateBn(ts: number): string { const d = new Date(ts); return `${bnNum(d.getDate())} ${BN_MONTHS[d.getMonth()]}, ${bnNum(d.getFullYear())}` }
+function fmtTimeEn(ts: number): string { return new Date(ts).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) }
+const AVATAR_COLORS = ['#bbf7d0','#bfdbfe','#fef08a','#ddd6fe','#fbcfe8','#a7f3d0','#fde68a','#c7d2fe','#fecaca','#99f6e4']
+function avatarColor(name: string): string { let h = 0; for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return AVATAR_COLORS[h % AVATAR_COLORS.length] }
+function initialsOf(name: string): string { const w = name.trim().split(/\s+/).filter(Boolean); if (!w.length) return '?'; if (w.length === 1) return w[0].slice(0, 2).toUpperCase(); return (w[0][0] + w[1][0]).toUpperCase() }
+function Avatar({ name, size = 48 }: { name: string; size?: number }) { return <span style={{ width: size, height: size, background: avatarColor(name), fontSize: Math.round(size * 0.36) }} className="rounded-full flex items-center justify-center font-bold text-gray-700 shrink-0 select-none">{initialsOf(name)}</span> }
+function todayStr(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+function dateStrToTs(s: string): number { const [y, m, d] = s.split('-').map(Number); return new Date(y || 1970, (m || 1) - 1, d || 1, 12).getTime() }
+
+type CustView = { id: string; name: string; phone?: string; address?: string; pseudo: boolean; entries: TallyEntry[]; balance: number; lastAt: number }
+
+function KhataPage({ shop, setShop, tally, customers, onAddCustomer, onEditCustomer, onDeleteCustomer, onAddEntry, onDeleteEntry, onMaterialize, say, userName, userPhone }: {
+  shop: string; setShop: (s: string) => void; tally: TallyEntry[]; customers: KhataCustomer[];
+  onAddCustomer: (d: { name: string; phone?: string; address?: string }) => KhataCustomer;
+  onEditCustomer: (id: string, patch: Partial<KhataCustomer>) => void;
+  onDeleteCustomer: (id: string) => void;
+  onAddEntry: (d: Omit<TallyEntry, 'id' | 'at'>) => void;
+  onDeleteEntry: (id: string) => void;
+  onMaterialize: (name: string, phone: string | undefined, entryIds: string[]) => Promise<string>;
+  say: (m: string) => void; userName: string; userPhone: string
+}) {
+  const [view, setView] = useState<'home' | 'form' | 'customer' | 'report'>('home')
+  const [selId, setSelId] = useState('')
+  const [query, setQuery] = useState('')
+  const [shopDraft, setShopDraft] = useState(shop)
+  const [shopEdit, setShopEdit] = useState(false)
+  const [gateName, setGateName] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [confirmDelCust, setConfirmDelCust] = useState(false)
+  const [delEntryId, setDelEntryId] = useState('')
+  // Customer form (add / edit share it; editId '' = add mode)
+  const [editId, setEditId] = useState('')
+  const [fName, setFName] = useState(''); const [fPhone, setFPhone] = useState(''); const [fAddr, setFAddr] = useState('')
+  // Entry form
+  const [dilam, setDilam] = useState(''); const [pelam, setPelam] = useState(''); const [note, setNote] = useState(''); const [dateStr, setDateStr] = useState(todayStr())
+
+  // Customers with their entries and computed balances. Entries that
+  // still have no customerId (legacy data whose migration has not
+  // landed, or writes blocked until the rules republish) are grouped
+  // by entry name into pseudo-customers so they are NEVER hidden;
+  // opening one materializes it into a real customer.
+  const custViews = useMemo<CustView[]>(() => {
+    const byCust = new Map<string, TallyEntry[]>()
+    const orphans: TallyEntry[] = []
+    for (const t of tally) {
+      if (t.customerId) { const a = byCust.get(t.customerId) ?? []; a.push(t); byCust.set(t.customerId, a) }
+      else orphans.push(t)
+    }
+    const balOf = (es: TallyEntry[]) => es.reduce((s, t) => s + (t.type === 'dilam' ? t.amount : -t.amount), 0)
+    const lastOf = (es: TallyEntry[], fb: number) => es.reduce((m, t) => Math.max(m, t.at), fb)
+    const views: CustView[] = customers.map(c => {
+      const es = byCust.get(c.id) ?? []
+      return { id: c.id, name: c.name, phone: c.phone, address: c.address, pseudo: false, entries: es, balance: balOf(es), lastAt: lastOf(es, c.updatedAt) }
+    })
+    const groups = new Map<string, TallyEntry[]>()
+    for (const e of orphans) { const k = e.name.trim() ? e.name.trim() : 'আগের হিসাব'; const a = groups.get(k) ?? []; a.push(e); groups.set(k, a) }
+    for (const [name, es] of groups) views.push({ id: 'legacy:' + name, name, phone: es.find(e => e.phone)?.phone, pseudo: true, entries: es, balance: balOf(es), lastAt: lastOf(es, 0) })
+    return views.sort((a, b) => b.lastAt - a.lastAt)
+  }, [tally, customers])
+
+  const totalPabo = custViews.reduce((s, v) => s + Math.max(0, v.balance), 0)
+  const totalDebo = custViews.reduce((s, v) => s + Math.max(0, -v.balance), 0)
+  const net = totalPabo - totalDebo
+  const sel = custViews.find(v => v.id === selId)
+  const shownList = query.trim() ? custViews.filter(v => v.name.toLowerCase().includes(query.trim().toLowerCase()) || (v.phone ?? '').includes(query.trim())) : custViews
+
+  // Report rows: running balance computed chronologically (date, then
+  // creation order), displayed newest first like the reference.
+  const reportRows = useMemo(() => {
+    if (!sel) return [] as { e: TallyEntry; run: number }[]
+    const asc = [...sel.entries].sort((a, b) => (a.date - b.date) || (a.at - b.at))
+    let run = 0
+    return asc.map(e => { run += e.type === 'dilam' ? e.amount : -e.amount; return { e, run } }).reverse()
+  }, [sel])
+  const totalDilam = sel ? sel.entries.filter(e => e.type === 'dilam').reduce((s, e) => s + e.amount, 0) : 0
+  const totalPelam = sel ? sel.entries.filter(e => e.type === 'pelam').reduce((s, e) => s + e.amount, 0) : 0
+
+  const resetEntryForm = () => { setDilam(''); setPelam(''); setNote(''); setDateStr(todayStr()); setDelEntryId('') }
+  const openCustomer = async (v: CustView) => {
+    setMenuOpen(false); resetEntryForm()
+    if (v.pseudo) {
+      const id = await onMaterialize(v.name, v.phone, v.entries.map(e => e.id))
+      setSelId(id)
+    } else setSelId(v.id)
+    setView('customer')
   }
-  const saveEdit = ()=>{
-    if(!editId) return
-    if(!c.trim()){ say('Customer-এর নাম দিন'); return }
-    if(!amt || +amt<=0){ say('Amount দিন'); return }
-    onEditTally(editId, { name: c.trim(), phone: cp.trim() || undefined, amount: +amt, kind: editKind, note: note.trim() || undefined })
-    resetForm(); say('Entry update হয়েছে')
+  const openAdd = () => { setEditId(''); setFName(''); setFPhone(''); setFAddr(''); setView('form') }
+  const openEdit = (v: CustView) => { setMenuOpen(false); setEditId(v.id); setFName(v.name); setFPhone(v.phone ?? ''); setFAddr(v.address ?? ''); setView('form') }
+  const saveCustomerForm = () => {
+    if (!fName.trim()) { say('কাস্টমারের নাম দিন'); return }
+    if (editId) {
+      onEditCustomer(editId, { name: fName.trim(), phone: fPhone.trim() || undefined, address: fAddr.trim() || undefined })
+      say('কাস্টমার আপডেট হয়েছে'); setView('customer')
+    } else {
+      const c = onAddCustomer({ name: fName.trim(), phone: fPhone.trim() || undefined, address: fAddr.trim() || undefined })
+      setSelId(c.id); resetEntryForm(); say('কাস্টমার যুক্ত হয়েছে'); setView('customer')
+    }
   }
-  return <div><div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm"><Logo size={40}/><div><div className="text-[#2f80ed] font-semibold">{headTitle}</div>{headTitle!==userPhone && <div className="text-sm">{userPhone}</div>}</div></div>
-    {!shop ? <div className="p-4"><label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.cart}/><input value={name} onChange={e=>setName(e.target.value)} placeholder="Shop/Establishment Name" className="flex-1 min-w-0"/></label>
-    <button onClick={()=>{ if(!name.trim()){say('দোকানের নাম দিন'); return} setShop(name.trim())}} className="block mx-auto mt-5 bg-white shadow rounded-xl px-16 py-3.5 font-bold" style={{color:G}}>Confirm</button></div>
-    : <div className="p-3 space-y-3"><div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold text-lg">{shop}</div><div className="text-sm text-gray-500">Tally / Khata • মোট বাকি: <b className={total>0?'text-red-500':'text-green-600'}>৳{total}</b></div>
-      <div className="grid grid-cols-2 gap-2 mt-3"><input value={c} onChange={e=>setC(e.target.value)} placeholder="Customer name" className="border border-gray-300 rounded-lg px-3 py-2.5 min-w-0"/><input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount ৳" inputMode="numeric" className="border border-gray-300 rounded-lg px-3 py-2.5 min-w-0"/></div>
-      <input value={cp} onChange={e=>setCp(e.target.value)} placeholder="Customer phone (যদি থাকে)" inputMode="tel" className="border border-gray-300 rounded-lg px-3 py-2.5 w-full mt-2"/>
-      <input value={note} onChange={e=>setNote(e.target.value)} placeholder="Note (optional)" className="border border-gray-300 rounded-lg px-3 py-2.5 w-full mt-2"/>
-      {editId
-        ? <><div className="grid grid-cols-2 gap-2 mt-3">{(['Due','Payment'] as const).map(k=><button key={k} onClick={()=>setEditKind(k)} className={`rounded-lg py-2.5 font-bold border ${editKind===k?'text-white border-transparent':'border-gray-300 text-gray-600'}`} style={editKind===k?{background: k==='Due'?G:'#0e9f8a'}:{}}>{k}</button>)}</div>
-          <div className="flex gap-2 mt-3"><button onClick={saveEdit} style={{background:G}} className="flex-1 text-white font-bold rounded-lg py-2.5">Save</button><button onClick={resetForm} className="flex-1 border border-gray-300 font-bold rounded-lg py-2.5 text-gray-600">বাতিল</button></div></>
-        : <div className="flex gap-2 mt-3"><button onClick={()=>addEntry('Due')} style={{background:G}} className="flex-1 text-white font-bold rounded-lg py-2.5">+ Due Entry</button><button onClick={()=>addEntry('Payment')} className="flex-1 bg-[#0e9f8a] text-white font-bold rounded-lg py-2.5">Payment</button></div>}
-      <button onClick={()=>setShop('')} className="text-xs text-gray-400 underline mt-2">Change shop name</button></div>
-      {byCustomer.length>0 && <div className="bg-white rounded-2xl shadow-sm p-4"><div className="font-bold mb-2">Customer হিসাব</div><div className="space-y-2">{byCustomer.map(cu=><div key={cu.name} className="flex justify-between gap-3 text-sm"><div className="min-w-0"><div className="font-semibold truncate">{cu.name}</div><div className="text-xs text-gray-400">Due ৳{cu.due} • Paid ৳{cu.paid}</div></div><div className={`font-bold shrink-0 ${cu.remaining>0?'text-red-500':'text-green-600'}`}>বাকি ৳{cu.remaining}</div></div>)}</div></div>}
-      {!tally.length && <p className="text-center text-gray-400 py-8">কিছু নেই</p>}
-      <div className="bg-white rounded-2xl divide-y">{tally.map(t=><div key={t.id} className="px-4 py-3"><div className="flex justify-between gap-3"><div className="min-w-0"><div className="font-semibold truncate">{t.name}</div><div className="text-xs text-gray-400">{t.kind}{t.note?` • ${t.note}`:''}{t.phone?` • ${t.phone}`:''}</div></div><div className={`font-bold shrink-0 ${t.kind==='Due'?'text-red-500':'text-green-600'}`}>{t.kind==='Due'?'+':'−'}৳{t.amount}</div></div>
-        <div className="flex gap-4 mt-1.5 text-[13px] font-bold">{delId===t.id
-          ? <><span className="text-red-500">মুছে ফেলবেন?</span><button onClick={()=>{ onDeleteTally(t.id); setDelId(''); say('Entry মুছে ফেলা হয়েছে') }} className="text-red-600 underline">হ্যাঁ, মুছুন</button><button onClick={()=>setDelId('')} className="text-gray-500 underline">না</button></>
-          : <><button onClick={()=>startEdit(t)} style={{color:G}} className="underline">Edit</button><button onClick={()=>setDelId(t.id)} className="text-red-500 underline">Delete</button></>}</div></div>)}</div></div>}
+  const saveEntry = () => {
+    if (!sel) return
+    const dAmt = parseFloat(dilam) || 0
+    const pAmt = parseFloat(pelam) || 0
+    const type = dAmt > 0 ? 'dilam' as const : 'pelam' as const
+    const amount = dAmt > 0 ? dAmt : pAmt
+    if (amount <= 0) { say('দিলাম বা পেলাম — যেকোনো একটিতে amount দিন'); return }
+    onAddEntry({ customerId: sel.pseudo ? undefined : sel.id, name: sel.name, phone: sel.phone, amount, kind: type === 'dilam' ? 'Due' : 'Payment', type, note: note.trim() || undefined, date: dateStrToTs(dateStr) })
+    resetEntryForm(); say('এন্ট্রি সেভ হয়েছে')
+  }
+  const statusLine = (b: number) => b > 0
+    ? <span className="text-green-600 font-bold">পাবো {fmtTk(b)}</span>
+    : b < 0
+      ? <span className="text-red-500 font-bold">দিবো {fmtTk(Math.abs(b))}</span>
+      : <span className="text-gray-400 font-bold">হিসাব সমান</span>
+
+  const downloadReport = async () => {
+    if (!sel) return
+    const q = (s: string) => '"' + s.replace(/"/g, '""') + '"'
+    const lines: string[] = ['তারিখ,সময়,বিবরণ,দিলাম,পেলাম,অবস্থা']
+    const asc = [...sel.entries].sort((a, b) => (a.date - b.date) || (a.at - b.at))
+    let run = 0
+    for (const e of asc) {
+      run += e.type === 'dilam' ? e.amount : -e.amount
+      const st = run > 0 ? `পাবো ${Math.abs(run)}` : run < 0 ? `দিবো ${Math.abs(run)}` : 'হিসাব সমান'
+      lines.push([q(fmtDateBn(e.date)), q(fmtTimeEn(e.at)), q(e.note ?? ''), e.type === 'dilam' ? String(e.amount) : '', e.type === 'pelam' ? String(e.amount) : '', q(st)].join(','))
+    }
+    lines.push(['মোট', '', '', String(totalDilam), String(totalPelam), ''].join(','))
+    const csv = '\ufeff' + `${shop} — খাতা রিপোর্ট\nকাস্টমার: ${sel.name}${sel.phone ? ' (' + sel.phone + ')' : ''}\n\n` + lines.join('\n')
+    const fileName = `khata-${sel.name.replace(/[^\w\u0980-\u09FF]+/g, '_') || 'customer'}.csv`
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean }
+    try {
+      const file = new File([csv], fileName, { type: 'text/csv' })
+      if (nav.canShare && nav.canShare({ files: [file] })) { await nav.share({ files: [file], title: `${sel.name} — খাতা রিপোর্ট` }); return }
+      throw new Error('share-unavailable')
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      const a = document.createElement('a'); a.href = url; a.download = fileName; document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
+    }
+  }
+  // ── Shop-name gate (first entry) ──────────────────────────────────
+  if (!shop) return <div>
+    <div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm"><Logo size={40} /><div><div className="text-[#2f80ed] font-semibold">{userName || userPhone}</div><div className="text-sm text-gray-500">Tally / খাতা</div></div></div>
+    <div className="p-4">
+      <p className="text-gray-600 mb-3">আপনার দোকানের নাম দিন — এই নামেই আপনার হিসাবের খাতা তৈরি হবে।</p>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.cart} /><input value={gateName} onChange={e => setGateName(e.target.value)} placeholder="দোকানের নাম" className="flex-1 min-w-0 text-[16px]" /></label>
+      <button onClick={() => { if (!gateName.trim()) { say('দোকানের নাম দিন'); return } setShop(gateName.trim()) }} style={{ background: G }} className="block mx-auto mt-5 text-white rounded-full px-16 py-3.5 font-bold shadow">সেভ করুন</button>
+    </div>
+  </div>
+
+  // ── Add / edit customer ───────────────────────────────────────────
+  if (view === 'form') return <div>
+    <Head title={editId ? 'কাস্টমার এডিট' : 'কাস্টমার যুক্ত করুন'} back={() => setView(editId ? 'customer' : 'home')} />
+    <div className="p-4 space-y-3">
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.user} color="#2563eb" /><input value={fName} onChange={e => setFName(e.target.value)} placeholder="কাস্টমারের নাম" className="flex-1 min-w-0 text-[16px]" /></label>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.phone} color="#374151" /><input value={fPhone} onChange={e => setFPhone(e.target.value)} placeholder="মোবাইল নাম্বার" inputMode="tel" className="flex-1 min-w-0 text-[16px]" /></label>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.pin} color="#dc2626" /><input value={fAddr} onChange={e => setFAddr(e.target.value)} placeholder="ঠিকানা" className="flex-1 min-w-0 text-[16px]" /></label>
+      <button onClick={saveCustomerForm} style={{ background: G }} className="w-full text-white rounded-full py-4 font-bold text-[17px] shadow">সেভ করুন</button>
+    </div>
+  </div>
+
+  // ── Per-customer report ───────────────────────────────────────────
+  if (view === 'report' && sel) return <div>
+    <Head title="রিপোর্ট" back={() => setView('customer')} right={<button onClick={downloadReport} className="flex flex-col items-center gap-0.5 text-[#2f80ed] font-bold text-[11px]"><I d={P.download} size={20} color="#2f80ed" />ডাউনলোড</button>} />
+    <div className="bg-white px-4 py-3 flex items-center gap-3 border-b border-gray-100">
+      <Avatar name={sel.name} size={44} />
+      <div className="min-w-0"><div className="font-bold text-[17px] truncate">{sel.name}</div><div className="text-sm">{statusLine(sel.balance)}</div></div>
+    </div>
+    <div className="grid grid-cols-[1fr_86px_86px] bg-gray-100 px-4 py-2.5 text-sm font-bold text-gray-600"><span>লেনদেনের বিবরণ</span><span className="text-right">দিলাম</span><span className="text-right">পেলাম</span></div>
+    {!reportRows.length && <p className="text-center text-gray-400 py-10">কোনো লেনদেন নেই</p>}
+    <div className="divide-y divide-gray-100">
+      {reportRows.map(({ e, run }) => <div key={e.id} className="grid grid-cols-[1fr_86px_86px]">
+        <div className="px-4 py-3 min-w-0">
+          <div className="font-semibold text-[15px]">{fmtDateBn(e.date)}</div>
+          <div className="text-xs text-gray-400">{fmtTimeEn(e.at)}</div>
+          {!!e.note && <div className="text-sm text-gray-500 truncate mt-0.5">{e.note}</div>}
+          <div className="text-[13px] mt-0.5">{run > 0 ? <span className="text-green-600 font-bold">পাবো {fmtTk(run)}</span> : run < 0 ? <span className="text-red-500 font-bold">দিবো {fmtTk(Math.abs(run))}</span> : <span className="text-gray-400 font-bold">হিসাব সমান</span>}</div>
+          {delEntryId === e.id
+            ? <div className="flex gap-3 mt-1 text-[13px] font-bold"><span className="text-red-500">মুছে ফেলবেন?</span><button onClick={() => { onDeleteEntry(e.id); setDelEntryId(''); say('এন্ট্রি মুছে ফেলা হয়েছে') }} className="text-red-600 underline">হ্যাঁ</button><button onClick={() => setDelEntryId('')} className="text-gray-500 underline">না</button></div>
+            : <button onClick={() => setDelEntryId(e.id)} className="text-red-400 text-xs underline mt-1">এন্ট্রি মুছুন</button>}
+        </div>
+        <div className="bg-green-50/60 px-2 py-3 text-right font-bold text-green-600">{e.type === 'dilam' ? e.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}</div>
+        <div className="bg-red-50/60 px-2 py-3 text-right font-bold text-red-500">{e.type === 'pelam' ? e.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}</div>
+      </div>)}
+    </div>
+    <div className="grid grid-cols-[1fr_86px_86px] border-t-2 border-gray-200 px-4 py-3 font-extrabold text-[16px] bg-white sticky bottom-[76px]">
+      <span>মোট</span>
+      <span className="text-right text-green-600">{totalDilam.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+      <span className="text-right text-red-500">{totalPelam.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+    </div>
+  </div>
+
+  // ── Customer page (entry form) ────────────────────────────────────
+  if (view === 'customer' && sel) return <div>
+    <div className="bg-white px-3 py-3 flex items-center gap-2.5 shadow-sm sticky top-0 z-20">
+      <button onClick={() => setView('home')} aria-label="Back"><I d={P.back} color="#333" /></button>
+      <Avatar name={sel.name} size={42} />
+      <div className="font-bold text-[17px] truncate flex-1 min-w-0">{sel.name}</div>
+      <div className="relative shrink-0">
+        <button onClick={() => setMenuOpen(o => !o)} aria-label="Menu" className="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center"><I d={P.dots} size={24} color="#374151" /></button>
+        {menuOpen && <>
+          <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
+          <div className="absolute right-0 top-10 z-40 bg-white border border-gray-100 shadow-xl rounded-xl w-44 py-1.5 overflow-hidden">
+            <button onClick={() => { setMenuOpen(false); setView('report') }} className="w-full flex items-center gap-3 px-4 py-2.5 text-left font-semibold text-gray-700 hover:bg-gray-50"><I d={P.file} size={19} color="#374151" />রিপোর্ট</button>
+            {!sel.pseudo && <button onClick={() => openEdit(sel)} className="w-full flex items-center gap-3 px-4 py-2.5 text-left font-semibold text-gray-700 hover:bg-gray-50"><I d={P.edit} size={19} color="#374151" />এডিট</button>}
+            {!sel.pseudo && <button onClick={() => { setMenuOpen(false); setConfirmDelCust(true) }} className="w-full flex items-center gap-3 px-4 py-2.5 text-left font-semibold text-red-500 hover:bg-red-50"><I d={P.trash} size={19} color="#dc2626" />ডিলিট</button>}
+          </div>
+        </>}
+      </div>
+    </div>
+    <div className="p-4 space-y-4">
+      <div className="flex items-end justify-between gap-3">
+        <div className="text-[17px]">{statusLine(sel.balance)}</div>
+        <div className="text-sm text-gray-400 shrink-0">{relTimeBn(sel.lastAt)}</div>
+      </div>
+      {!!sel.phone && <div className="text-sm text-gray-500 -mt-2">{sel.phone}{sel.address ? ` • ${sel.address}` : ''}</div>}
+      <div className="grid grid-cols-2 gap-3">
+        <label className="flex items-center gap-2 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><span className="font-bold text-gray-500">৳</span><input value={dilam} onChange={e => { setDilam(e.target.value); if (e.target.value) setPelam('') }} placeholder="দিলাম" inputMode="decimal" className="flex-1 min-w-0 text-[16px]" /></label>
+        <label className="flex items-center gap-2 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><span className="font-bold text-gray-500">৳</span><input value={pelam} onChange={e => { setPelam(e.target.value); if (e.target.value) setDilam('') }} placeholder="পেলাম" inputMode="decimal" className="flex-1 min-w-0 text-[16px]" /></label>
+      </div>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5 bg-white"><I d={P.notes} color="#374151" /><input value={note} onChange={e => setNote(e.target.value)} placeholder="বিবরণ" className="flex-1 min-w-0 text-[16px]" /></label>
+      <div className="flex items-center justify-between">
+        <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-xl px-3.5 py-2.5 font-semibold text-[15px] cursor-pointer">
+          <I d={P.calendar} size={19} color="#374151" />{fmtDateBn(dateStrToTs(dateStr))}
+          <input type="date" value={dateStr} onChange={e => { if (e.target.value) setDateStr(e.target.value) }} className="absolute inset-0 opacity-0 cursor-pointer" aria-label="তারিখ" />
+        </label>
+        <span className="text-xs text-gray-400">তারিখ বদলাতে চাপ দিন</span>
+      </div>
+      <button onClick={saveEntry} style={{ background: G }} className="w-full text-white rounded-full py-4 font-bold text-[17px] shadow">সেভ করুন</button>
+      {sel.entries.length > 0 && <div className="bg-white rounded-2xl shadow-sm divide-y divide-gray-50">
+        {[...sel.entries].sort((a, b) => b.at - a.at).slice(0, 5).map(e => <div key={e.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="min-w-0"><div className="text-sm font-semibold truncate">{e.note || (e.type === 'dilam' ? 'দিলাম' : 'পেলাম')}</div><div className="text-xs text-gray-400">{fmtDateBn(e.date)} • {fmtTimeEn(e.at)}</div></div>
+          <div className={`font-bold shrink-0 ${e.type === 'dilam' ? 'text-green-600' : 'text-red-500'}`}>{e.type === 'dilam' ? '+' : '−'}{fmtTk(e.amount)}</div>
+        </div>)}
+        <button onClick={() => setView('report')} className="w-full py-3 font-bold text-[15px]" style={{ color: G }}>সম্পূর্ণ রিপোর্ট দেখুন</button>
+      </div>}
+    </div>
+    {confirmDelCust && <div className="fixed inset-0 z-[70] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={() => setConfirmDelCust(false)} />
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-3">
+        <h2 className="font-bold text-lg">কাস্টমার ডিলিট করবেন?</h2>
+        <p className="text-sm text-gray-600"><b>{sel.name}</b>-এর সব হিসাবের এন্ট্রি ({bnNum(sel.entries.length)}টি) সহ পুরো কাস্টমার মুছে যাবে। এটা ফেরত আনা যাবে না।</p>
+        <button onClick={() => { onDeleteCustomer(sel.id); setConfirmDelCust(false); setView('home'); say('কাস্টমার ডিলিট হয়েছে') }} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">হ্যাঁ, ডিলিট করুন</button>
+        <button onClick={() => setConfirmDelCust(false)} className="w-full text-gray-500 py-1">বাতিল</button>
+      </div></div>}
+  </div>
+
+  // ── Ledger home ───────────────────────────────────────────────────
+  return <div>
+    <div className="bg-white px-4 py-3 flex items-center gap-2 shadow-sm sticky top-0 z-20">
+      <Logo size={40} />
+      <div className="min-w-0 flex-1"><div className="text-[#2f80ed] font-semibold truncate">{shop}</div><div className="text-sm text-gray-500">{userPhone}</div></div>
+      <button onClick={() => { setShopDraft(shop); setShopEdit(e => !e) }} aria-label="দোকানের নাম এডিট" className="w-9 h-9 rounded-full bg-gray-100 flex items-center justify-center shrink-0"><I d={P.edit} size={16} color="#374151" /></button>
+    </div>
+    {shopEdit && <div className="bg-white px-4 pb-3 pt-1 flex gap-2 shadow-sm">
+      <input value={shopDraft} onChange={e => setShopDraft(e.target.value)} placeholder="দোকানের নাম" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-3.5 py-2.5 text-[16px]" />
+      <button onClick={() => { if (!shopDraft.trim()) { say('দোকানের নাম দিন'); return } setShop(shopDraft.trim()); setShopEdit(false) }} style={{ background: G }} className="text-white font-bold rounded-xl px-5">সেভ</button>
+      <button onClick={() => setShopEdit(false)} className="border border-gray-300 font-bold rounded-xl px-4 text-gray-600">বাতিল</button>
+    </div>}
+    <div className="p-3 pb-28 space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="bg-white rounded-2xl shadow-sm p-4 border-2 border-green-500 text-center"><div className="text-gray-500 font-semibold">মোট পাবো</div><div className="text-green-600 font-extrabold text-[22px] mt-1">{fmtTk(totalPabo)}</div></div>
+        <div className="bg-white rounded-2xl shadow-sm p-4 text-center"><div className="text-gray-500 font-semibold">মোট দেবো</div><div className="text-red-500 font-extrabold text-[22px] mt-1">{fmtTk(totalDebo)}</div></div>
+      </div>
+      <label className="flex items-center gap-2.5 bg-white border border-gray-200 rounded-full px-4 py-3 shadow-sm"><I d={P.search} size={19} color="#9ca3af" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="খুঁজুন…" className="flex-1 min-w-0 text-[16px]" /></label>
+      <div className="text-sm text-gray-500 px-1">কাস্টমার: {bnNum(custViews.length)}</div>
+      {!custViews.length && <p className="text-center text-gray-400 py-10">কোনো কাস্টমার নেই — নতুন কাস্টমার যুক্ত করুন</p>}
+      {!!custViews.length && !shownList.length && <p className="text-center text-gray-400 py-10">কিছু পাওয়া যায়নি</p>}
+      {shownList.length > 0 && <div className="bg-white rounded-2xl shadow-sm divide-y divide-gray-50 overflow-hidden">
+        {shownList.map(v => <button key={v.id} onClick={() => openCustomer(v)} className="w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50">
+          <Avatar name={v.name} size={46} />
+          <div className="flex-1 min-w-0"><div className="font-semibold truncate">{v.name}</div><div className="text-xs text-gray-400">{relTimeBn(v.lastAt)}</div></div>
+          <div className={`font-bold shrink-0 ${v.balance < 0 ? 'text-red-500' : 'text-green-600'}`}>{fmtTk(v.balance)}</div>
+          <I d={P.chevR} size={18} color="#9ca3af" />
+        </button>)}
+      </div>}
+    </div>
+    <div className="fixed bottom-[76px] left-1/2 -translate-x-1/2 w-full max-w-[430px] z-20 px-3 pb-2">
+      <div className="flex gap-2 items-stretch">
+        <div className={`rounded-2xl px-4 py-2 shadow-md border ${net >= 0 ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'}`}><div className="text-[11px] text-gray-500 font-semibold whitespace-nowrap">Net Balance</div><div className={`font-extrabold whitespace-nowrap ${net >= 0 ? 'text-green-600' : 'text-red-500'}`}>{fmtTk(net)}</div></div>
+        <button onClick={openAdd} style={{ background: G }} className="flex-1 text-white font-bold rounded-2xl py-3 shadow-md flex items-center justify-center gap-1.5 text-[16px]"><I d={P.plus} size={20} color="#fff" />কাস্টমার যুক্ত করুন</button>
+      </div>
+    </div>
   </div>
 }
+
 function HistoryPage({hist, back, onRepeat, onRefresh, refreshing}:{hist:Hist[]; back:()=>void; onRepeat:(h:Hist)=>void; onRefresh:()=>void; refreshing:boolean}){
   const [typeF,setTypeF]=useState('All'); const [statusF,setStatusF]=useState('All')
   const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]

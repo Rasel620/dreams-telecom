@@ -9,8 +9,15 @@
 //                          Fields: name, mobile, main, drive, holdMain, holdDrive, uid, pinHash, disabled, mustChangePin, shopName, referredBy (optional referral code given at sign-up; written only at create — the rules' self-update whitelist does not include it).
 //     users/{phone}/tally/{id}
 //                          The user's own shop tally / khata entries:
-//                          { name, phone?, amount, kind: 'Due'|'Payment',
-//                            note?, at }. Owner-only CRUD.
+//                          { customerId?, name, phone?, amount,
+//                            kind: 'Due'|'Payment', type: 'dilam'|'pelam',
+//                            note?, date, at }. Owner-only CRUD.
+//     users/{phone}/customers/{id}
+//                          The khata's customer list: { name, phone?,
+//                            address?, createdAt, updatedAt }. Entries
+//                            link to a customer via their customerId;
+//                            balances are computed from the entries,
+//                            never stored. Owner-only CRUD.
 //                          holdMain / holdDrive = amounts held by Pending
 //                          spending requests; spendable = main − holdMain
 //                          (resp. drive − holdDrive). Missing hold = 0.
@@ -475,16 +482,24 @@ export async function createComplaint(c: { userPhone: string; name: string; text
 }
 
 // ── Shop tally / khata ──────────────────────────────────────────────────────
-// The Shop / Tally page's customer ledger lives in Firestore at
-// users/{phone}/tally/{entryId}: { name, phone?, amount, kind, note?, at }.
-// `amount` is always a positive magnitude; `kind` says whether it is money
-// the customer owes ('Due') or money they paid back ('Payment'). The rules
-// give the owner full CRUD over their own subcollection.
-// localStorage ('dt_tally') remains as the instant cache and as the
-// fallback-mode store; entries written by older app versions have no
-// `kind` — their sign carried the meaning (due +, payment −) and
-// normalizeTallyEntries converts them.
-export type TallyEntry = { id: string; name: string; phone?: string; amount: number; kind: 'Due' | 'Payment'; note?: string; at: number }
+// The Tally page is a customer-wise digital khata (দিলাম/পেলাম ledger).
+// Customers live at users/{phone}/customers/{customerId}:
+// { name, phone?, address?, createdAt, updatedAt } — see the customers
+// section below. Entries stay in the original subcollection
+// users/{phone}/tally/{entryId} and now also carry `customerId`, a `type`
+// ('dilam' = দিলাম, money/goods the shop gave the customer — the old
+// kind 'Due'; 'pelam' = পেলাম, money received back — the old 'Payment'),
+// and a user-selected `date` (the ledger day; `at` stays the creation
+// timestamp / ordering). `amount` is always a positive magnitude.
+// Balances are ALWAYS computed from the entries — nothing stores a
+// running total. The rules give the owner full CRUD over their own
+// subcollections. localStorage ('dt_tally' / 'dt_customers') remains the
+// instant cache and the fallback-mode store; entries written by older
+// app versions have no `kind`/`type`/`customerId` — their sign carried
+// the meaning (due +, payment −), normalizeTallyEntries converts them,
+// and migrateKhata (below) links them to customers by name.
+export type TallyType = 'dilam' | 'pelam'
+export type TallyEntry = { id: string; customerId?: string; name: string; phone?: string; amount: number; kind: 'Due' | 'Payment'; type: TallyType; note?: string; date: number; at: number }
 
 export function normalizeTallyEntries(raw: unknown): TallyEntry[] {
   if (!Array.isArray(raw)) return []
@@ -492,21 +507,28 @@ export function normalizeTallyEntries(raw: unknown): TallyEntry[] {
     const r = (e ?? {}) as Record<string, unknown>
     const signed = typeof r.amount === 'number' ? r.amount : 0
     const kind: 'Due' | 'Payment' = r.kind === 'Payment' || r.kind === 'Due' ? r.kind : (signed < 0 ? 'Payment' : 'Due')
+    const type: TallyType = r.type === 'pelam' || r.type === 'dilam' ? r.type : (kind === 'Payment' ? 'pelam' : 'dilam')
+    const kindOut: 'Due' | 'Payment' = type === 'pelam' ? 'Payment' : 'Due'
     const idNum = typeof r.id === 'number' ? r.id : undefined
+    const at = typeof r.at === 'number' ? r.at : (idNum ?? Date.now())
     return {
       id: r.id != null ? String(r.id) : String(Date.now()),
+      customerId: typeof r.customerId === 'string' && r.customerId ? r.customerId : undefined,
       name: typeof r.name === 'string' ? r.name : '',
       phone: typeof r.phone === 'string' && r.phone ? r.phone : undefined,
       amount: Math.abs(signed),
-      kind,
+      kind: kindOut,
+      type,
       note: typeof r.note === 'string' && r.note ? r.note : undefined,
-      at: typeof r.at === 'number' ? r.at : (idNum ?? Date.now()),
+      date: typeof r.date === 'number' ? r.date : at,
+      at,
     }
   }).sort((a, b) => b.at - a.at)
 }
 
 function tallyDocData(e: TallyEntry): Record<string, unknown> {
-  const d: Record<string, unknown> = { name: e.name, amount: e.amount, kind: e.kind, at: e.at }
+  const d: Record<string, unknown> = { name: e.name, amount: e.amount, kind: e.kind, type: e.type, date: e.date, at: e.at }
+  if (e.customerId) d.customerId = e.customerId
   if (e.phone) d.phone = e.phone
   if (e.note) d.note = e.note
   return d
@@ -532,10 +554,13 @@ export async function addTallyEntry(phone: string, entry: TallyEntry): Promise<v
 export async function updateTallyEntry(phone: string, id: string, patch: Partial<TallyEntry>): Promise<void> {
   if (isFirebaseReady && db) {
     const data: Record<string, unknown> = {}
+    if (patch.customerId !== undefined) data.customerId = patch.customerId
     if (patch.name !== undefined) data.name = patch.name
     if (patch.phone !== undefined) data.phone = patch.phone
     if (patch.amount !== undefined) data.amount = patch.amount
     if (patch.kind !== undefined) data.kind = patch.kind
+    if (patch.type !== undefined) data.type = patch.type
+    if (patch.date !== undefined) data.date = patch.date
     if (patch.note !== undefined) data.note = patch.note
     if (Object.keys(data).length) await updateDoc(doc(db, 'users', phone, 'tally', id), data)
     return
@@ -563,6 +588,151 @@ export async function migrateLegacyTally(phone: string): Promise<void> {
       const raw = load<Record<string, unknown>[]>('dt_tally', [])
       const legacy = normalizeTallyEntries(raw.filter(e => !('kind' in (e ?? {}))))
       for (const e of legacy) await setDoc(doc(db, 'users', phone, 'tally', e.id), tallyDocData(e))
+    }
+    try { localStorage.setItem(flagKey, phone) } catch { /* cache flag is best-effort */ }
+  } catch (e) { console.error(e) }
+}
+
+// ── Khata customers ─────────────────────────────────────────────────────────
+// The customer list of the khata: users/{phone}/customers/{customerId}:
+// { name, phone?, address?, createdAt, updatedAt }. Owner-only CRUD (the
+// rules mirror the tally clause); localStorage 'dt_customers' is the
+// cache / fallback store, mirroring how the tally uses 'dt_tally'.
+export type KhataCustomer = { id: string; name: string; phone?: string; address?: string; createdAt: number; updatedAt: number }
+
+export function normalizeCustomers(raw: unknown): KhataCustomer[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((e) => {
+    const r = (e ?? {}) as Record<string, unknown>
+    const idNum = typeof r.id === 'number' ? r.id : undefined
+    const createdAt = typeof r.createdAt === 'number' ? r.createdAt : (idNum ?? Date.now())
+    return {
+      id: r.id != null ? String(r.id) : String(Date.now()),
+      name: typeof r.name === 'string' ? r.name : '',
+      phone: typeof r.phone === 'string' && r.phone ? r.phone : undefined,
+      address: typeof r.address === 'string' && r.address ? r.address : undefined,
+      createdAt,
+      updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : createdAt,
+    }
+  }).sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+function customerDocData(c: KhataCustomer): Record<string, unknown> {
+  const d: Record<string, unknown> = { name: c.name, createdAt: c.createdAt, updatedAt: c.updatedAt }
+  if (c.phone) d.phone = c.phone
+  if (c.address) d.address = c.address
+  return d
+}
+
+function lsCustomersSave(list: KhataCustomer[]): void { save('dt_customers', list) }
+
+export function subscribeCustomers(phone: string, cb: (customers: KhataCustomer[]) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    return onSnapshot(collection(db, 'users', phone, 'customers'),
+      snap => cb(normalizeCustomers(snap.docs.map(d => ({ id: d.id, ...(d.data() as Record<string, unknown>) })))),
+      err => onErr(err))
+  }
+  cb(normalizeCustomers(load('dt_customers', [])))
+  return () => {}
+}
+
+export async function addCustomer(phone: string, c: KhataCustomer): Promise<void> {
+  if (isFirebaseReady && db) { await setDoc(doc(db, 'users', phone, 'customers', c.id), customerDocData(c)); return }
+  lsCustomersSave([c, ...normalizeCustomers(load('dt_customers', []))])
+}
+
+export async function updateCustomer(phone: string, id: string, patch: Partial<KhataCustomer>): Promise<void> {
+  if (isFirebaseReady && db) {
+    const data: Record<string, unknown> = { updatedAt: Date.now() }
+    if (patch.name !== undefined) data.name = patch.name
+    if (patch.phone !== undefined) data.phone = patch.phone
+    if (patch.address !== undefined) data.address = patch.address
+    await updateDoc(doc(db, 'users', phone, 'customers', id), data)
+    return
+  }
+  lsCustomersSave(normalizeCustomers(load('dt_customers', [])).map(c => c.id === id ? { ...c, ...patch, updatedAt: Date.now() } : c))
+}
+
+export async function deleteCustomer(phone: string, id: string): Promise<void> {
+  if (isFirebaseReady && db) { await deleteDoc(doc(db, 'users', phone, 'customers', id)); return }
+  lsCustomersSave(normalizeCustomers(load('dt_customers', [])).filter(c => c.id !== id))
+}
+
+/** One-time khata migration: links every tally entry that has no
+ *  customerId yet to a customer. Entries are grouped by their stored
+ *  name — a group whose name matches an existing customer (trimmed,
+ *  case-insensitive) joins that customer; any other named group becomes
+ *  a new customer with that name (phone taken from its newest entry
+ *  that has one); nameless entries group under 'আগের হিসাব'. This
+ *  preserves the old UI's by-name grouping exactly, so no legacy entry
+ *  is ever lost or double-counted. Idempotent (already-linked entries
+ *  are skipped, created customers are found by name on a re-run) and
+ *  marked done per account in localStorage. Works in both modes: in
+ *  fallback mode it rewrites the localStorage lists synchronously. */
+export async function migrateKhata(phone: string): Promise<void> {
+  const flagKey = 'dt_khata_migrated'
+  try { if (localStorage.getItem(flagKey) === phone) return } catch { return }
+  const nameKey = (n: string) => n.trim().toLowerCase()
+  try {
+    if (isFirebaseReady && db) {
+      const [tSnap, cSnap] = await Promise.all([getDocs(collection(db, 'users', phone, 'tally')), getDocs(collection(db, 'users', phone, 'customers'))])
+      const entries = normalizeTallyEntries(tSnap.docs.map(d => ({ id: d.id, ...(d.data() as Record<string, unknown>) })))
+      const customers = normalizeCustomers(cSnap.docs.map(d => ({ id: d.id, ...(d.data() as Record<string, unknown>) })))
+      const byName = new Map<string, KhataCustomer>()
+      for (const c of customers) byName.set(nameKey(c.name), c)
+      const groups = new Map<string, TallyEntry[]>()
+      for (const e of entries) {
+        if (e.customerId) continue
+        const k = e.name.trim() ? nameKey(e.name) : ''
+        const arr = groups.get(k) ?? []; arr.push(e); groups.set(k, arr)
+      }
+      let seq = 0
+      for (const [k, list] of groups) {
+        let cust = k ? byName.get(k) : undefined
+        if (!cust) {
+          cust = {
+            id: String(Date.now() + (seq++)),
+            name: k ? list[0].name.trim() : 'আগের হিসাব',
+            phone: list.find(e => e.phone)?.phone,
+            createdAt: list.reduce((m, e) => Math.min(m, e.at), list[0].at),
+            updatedAt: list.reduce((m, e) => Math.max(m, e.at), list[0].at),
+          }
+          await setDoc(doc(db, 'users', phone, 'customers', cust.id), customerDocData(cust))
+          byName.set(nameKey(cust.name), cust)
+        }
+        for (const e of list) await updateDoc(doc(db, 'users', phone, 'tally', e.id), { customerId: cust.id, type: e.type, kind: e.kind, date: e.date })
+      }
+    } else {
+      const entries = normalizeTallyEntries(load('dt_tally', []))
+      const customers = normalizeCustomers(load('dt_customers', []))
+      const byName = new Map<string, KhataCustomer>()
+      for (const c of customers) byName.set(nameKey(c.name), c)
+      const groups = new Map<string, TallyEntry[]>()
+      for (const e of entries) {
+        if (e.customerId) continue
+        const k = e.name.trim() ? nameKey(e.name) : ''
+        const arr = groups.get(k) ?? []; arr.push(e); groups.set(k, arr)
+      }
+      let seq = 0
+      const newCustomers: KhataCustomer[] = []
+      const link = new Map<string, string>()
+      for (const [k, list] of groups) {
+        let cust = k ? byName.get(k) : undefined
+        if (!cust) {
+          cust = {
+            id: String(Date.now() + (seq++)),
+            name: k ? list[0].name.trim() : 'আগের হিসাব',
+            phone: list.find(e => e.phone)?.phone,
+            createdAt: list.reduce((m, e) => Math.min(m, e.at), list[0].at),
+            updatedAt: list.reduce((m, e) => Math.max(m, e.at), list[0].at),
+          }
+          newCustomers.push(cust)
+          byName.set(nameKey(cust.name), cust)
+        }
+        for (const e of list) link.set(e.id, cust.id)
+      }
+      if (newCustomers.length) lsCustomersSave([...newCustomers, ...customers])
+      if (link.size) lsTallySave(entries.map(e => link.has(e.id) ? { ...e, customerId: link.get(e.id) } : e))
     }
     try { localStorage.setItem(flagKey, phone) } catch { /* cache flag is best-effort */ }
   } catch (e) { console.error(e) }
