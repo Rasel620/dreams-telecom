@@ -154,7 +154,6 @@ export default function App(){
   const [drawer, setDrawer] = useState(false)
   const [detail, setDetail] = useState('')
   const [payMethodItem, setPayMethodItem] = useState<PayMethodItem|null>(null)
-  const [operator, setOperator] = useState('')
   const [topupSeed, setTopupSeed] = useState<{num:string; amt:string; nonce:number}>({ num:'', amt:'20', nonce:0 })
   const [contactPick, setContactPick] = useState<{apply:(n:string)=>void}|null>(null)
   const shopSynced = useRef(false)
@@ -247,7 +246,7 @@ export default function App(){
   },[userDoc])
 
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
-  const go = (r:string, t?:string)=>{ if(r==='drive') setDriveOp(null); if(r==='offers') setRegOp(null); setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
+  const go = (r:string, t?:string)=>{ if(r==='drive') setDriveOp(null); if(r==='offers') setRegOp(null); if(r==='topup') setTopupSeed({ num:'', amt:'20', nonce:Date.now() }); setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
   const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setDbError(''); setAuthView('login'); setStage('login') }
   const addContact = (u:UserT)=>{ setContacts(c=> c.some(x=>x.mobile===u.mobile)? c : [...c, u]) }
 
@@ -271,17 +270,13 @@ export default function App(){
     void deleteTallyEntry(phone, id).catch(err=>console.error(err))
   }
 
-  // ── Topup entry points (operator grid, saved contact, repeat recharge)
-  const opNameForNumber = (num:string): string=>{
-    const label = detectOperatorLabel(num)
-    if(!label) return ''
-    const names = operators.map(o=>o.name)
-    return names.find(n=>n.toLowerCase()===label.toLowerCase()) ?? names.find(n=>n.toLowerCase().includes(label.toLowerCase())) ?? ''
-  }
-  const openTopupFor = (num:string, amt?:number, opName?:string)=>{
-    setOperator(opName ?? '')
+  // ── Topup entry points (saved contact, repeat recharge): the number is
+  // seeded and Topup auto-detects the operator from its prefix — no
+  // operator is chosen or forced anywhere in the recharge flow. (Sets the
+  // route directly because go('topup') resets the seed for fresh entries.)
+  const openTopupFor = (num:string, amt?:number)=>{
     setTopupSeed({ num: normalizeMobile(num), amt: amt ? String(amt) : '20', nonce: Date.now() })
-    go('topup')
+    setRoute('topup'); setDrawer(false); window.scrollTo(0,0)
   }
   const buyFromSearch = (o:Offer)=>{
     const isDrive = o.kind==='Drive'
@@ -472,9 +467,8 @@ export default function App(){
       </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
     {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices}/>}
-    {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)}/>}
-    {route==='operator' && <OperatorPage operators={operators.filter(o=>o.active!==false)} back={()=>go('recharge','recharge')} pick={(op)=>{ setOperator(op); setTopupSeed({ num:'', amt:'20', nonce:Date.now() }); go('topup') }}/>}
-    {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} operator={operator} back={()=>go('operator')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
+    {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)} operators={operators.filter(o=>o.active!==false)}/>}
+    {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} operators={operators} back={()=>go('home','home')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • Operator: ${op} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
     {route==='offers' && (regOp===null
       ? <OfferChooser title="Regular offer" operators={operators} items={regOffers} back={()=>go('home','home')} pick={(name)=>setRegOp(name)}/>
       : <OperatorOfferList key={'reg-'+regOp} title="Regular offer" op={regOp} operators={operators} offers={regOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===regOp.trim().toLowerCase()).map(o=>toOffer(o,'Regular offer'))} back={()=>setRegOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Regular Offer','main')}/>)}
@@ -499,12 +493,12 @@ export default function App(){
     }}/>}
     {route==='shop' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
-    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount), h.operator || opNameForNumber(h.target || ''))}/>}
+    {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))}/>}
     {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
     {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} buyOffer={buyFromSearch} back={()=>go('home','home')}/>}
     {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} exists={(m)=>contacts.some(c=>normalizeMobile(c.mobile)===m)} add={(u)=>{ addContact(u); say('Contact সেভ হয়েছে'); go('recharge','recharge') }}/>}
-    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts} pick={(u)=>openTopupFor(u.mobile, undefined, opNameForNumber(u.mobile))}/>}
+    {route==='myuser' && <MyUser back={()=>go('recharge','recharge')} users={contacts} pick={(u)=>openTopupFor(u.mobile)}/>}
     {route==='success' && <SuccessPage go={go}/>}
     {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone} verifyPinFn={async (pin:string)=>{ if(!isFirebaseReady) return true; return verifyPin(phone, pin) }} setPinFn={async (pin:string)=>{ await dbSetPin(phone, pin); setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev) }} onComplain={async (text:string)=>{ try{ await createComplaint({ userPhone: phone, name: userDoc?.name || '', text }); return true }catch(e){ console.error(e); return false } }} />}
     {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{
@@ -623,7 +617,7 @@ function BalanceCards({bal, showMain, setShowMain, showDrive, setShowDrive, go}:
   </div>
 }
 function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
-  const map:Record<string,string>={Recharge:'operator','Regular offer':'offers',Drive:'drive',Billpay:'billpay',History:'history','Add user':'adduser','My user':'myuser'}
+  const map:Record<string,string>={Recharge:'topup','Regular offer':'offers',Drive:'drive',Billpay:'billpay',History:'history','Add user':'adduser','My user':'myuser'}
   // Every row stays on ONE line: the column count follows the item count
   // and the badge/label shrink as the row gets denser, so the 4 main
   // services (and the 5-item Recharge-page row) fit a ~360px screen
@@ -692,29 +686,52 @@ function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist,
     <RecentHist hist={hist} go={go}/>
   </div>
 }
-function RechargePage({go, users, banners}:{go:(r:string,t?:string)=>void; users:UserT[]; banners:BannerItem[]}){
+function RechargePage({go, users, banners, operators}:{go:(r:string,t?:string)=>void; users:UserT[]; banners:BannerItem[]; operators:OperatorItem[]}){
   return <div>
     <div className="px-4 pt-3"><h1 className="font-bold text-lg">Recharge and Service</h1></div>
     <BannerCarousel items={banners}/>
     <h2 className="px-4 text-gray-500 font-semibold mt-4 mb-2">Quick Link <span className="text-xs font-normal">({users.length} saved user{users.length!==1?'s':''})</span></h2>
-    <div className="space-y-2.5 pb-4"><QuickTiles items={['Add user','My user']} go={go}/><QuickTiles items={['Recharge','Regular offer','Drive','Billpay','History']} go={go}/></div>
+    <div className="space-y-2.5"><QuickTiles items={['Add user','My user']} go={go}/><QuickTiles items={['Recharge','Regular offer','Drive','Billpay','History']} go={go}/></div>
+    <h2 className="px-4 text-gray-500 font-semibold mt-4 mb-2">Operator</h2>
+    <div className="pb-4"><OperatorGrid operators={operators} pick={()=>go('topup')}/></div>
   </div>
 }
-function OperatorPage({back, pick, operators}:{back:()=>void; pick:(op:string)=>void; operators:OperatorItem[]}){
-  return <div><Head title="Operator" back={back}/><div className="grid grid-cols-4 gap-2.5 p-3">
-    {operators.map(op=>{ const logo = OPERATOR_LOGOS[op.logoKey || op.name]; return <button key={op.slug} onClick={()=>pick(op.name)} className="group cursor-pointer bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center">
+/** The operator grid, kept as a section of the Recharge & Service page.
+ *  Tapping an operator no longer selects or forces it — it just opens
+ *  Topup, where the operator is auto-detected from the number's prefix. */
+function OperatorGrid({pick, operators}:{pick:()=>void; operators:OperatorItem[]}){
+  return <div className="grid grid-cols-4 gap-2.5 p-3">
+    {operators.map(op=>{ const logo = OPERATOR_LOGOS[op.logoKey || op.name]; return <button key={op.slug} onClick={pick} className="group cursor-pointer bg-white border border-gray-200 rounded-lg py-5 px-1 flex flex-col items-center gap-2 min-h-[110px] justify-center">
       {op.name==='Robi+Airtel Family' && OPERATOR_LOGOS['Robi'] && OPERATOR_LOGOS['Airtel']
         ? <CircleBadge size={64}><span className="flex items-center justify-center gap-0.5 w-full h-full px-1.5"><img src={OPERATOR_LOGOS['Robi']} alt="Robi" className="max-h-[60%] max-w-[46%] object-contain"/><img src={OPERATOR_LOGOS['Airtel']} alt="Airtel" className="max-h-[60%] max-w-[46%] object-contain"/></span></CircleBadge>
         : logo
         ? <CircleBadge size={64}><img src={logo} alt={op.name} className="max-w-[72%] max-h-[72%] object-contain"/></CircleBadge>
         : <span className={`w-16 h-16 rounded-full flex items-center justify-center font-extrabold text-white text-base shrink-0 ${CIRCLE_FX}`} style={{background: op.name==='GP'?'#00a9e0':op.name==='Robi'?'#ed1c24':op.name==='Airtel'?'#e40000':op.name==='Banglalink'?'#f26522':'#0e9f8a'}}>{op.name.slice(0,2).toUpperCase()}</span>}
       <span className="text-[13px] text-[#1e3a5f] font-medium text-center leading-tight">{op.name}</span></button>})}
-  </div></div>
+  </div>
 }
-function Topup({operator, back, bal, done, say, verify, initNum, initAmt, contacts}:{operator:string; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>; initNum?:string; initAmt?:string; contacts?:UserT[]}){
+const RECHARGE_PREFIXES = ['013','014','015','016','017','018','019']
+function Topup({operators, back, bal, done, say, verify, initNum, initAmt, contacts}:{operators:OperatorItem[]; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>; initNum?:string; initAmt?:string; contacts?:UserT[]}){
   const [num,setNum]=useState(initNum ?? ''); const [amt,setAmt]=useState(initAmt ?? '20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
   const [showContacts,setShowContacts]=useState(false)
-  const next=()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){say(v.error); return} setNum(v.number); if(!amt||+amt<=0){say('Enter amount'); return} setStep(2) }
+  const [amtTouched,setAmtTouched]=useState(false)
+  // No operator chooser for recharge: the operator is auto-detected from
+  // the number's prefix as the user types (013/017 GP, 018 Robi, 016
+  // Airtel, 014/019 Banglalink, 015 Teletalk — shared prefixes resolve to
+  // their primary owner via detectOperatorLabel, so 013 shows GP rather
+  // than Skitto and 014 shows Banglalink rather than RYZE).
+  const numNorm = normalizeMobile(num)
+  const prefix = numNorm.slice(0,3)
+  const numOk = numNorm.length===11 && RECHARGE_PREFIXES.includes(prefix)
+  const detectedLabel = RECHARGE_PREFIXES.includes(prefix) ? detectOperatorLabel(num) : ''
+  const detectedItem = detectedLabel ? operators.find(o=>o.name===detectedLabel) : undefined
+  const detectedName = detectedItem?.name ?? detectedLabel
+  const detectedLogo = detectedItem ? OPERATOR_LOGOS[detectedItem.logoKey || detectedItem.name] : (detectedLabel ? OPERATOR_LOGOS[detectedLabel] : undefined)
+  // Next stays disabled until BOTH hold: an 11-digit number starting with
+  // one of the recharge prefixes, and an amount of ৳20 or more.
+  const amtOk = amt.trim()!=='' && Number.isFinite(+amt) && +amt>=20
+  const canNext = numOk && amtOk
+  const next=()=>{ if(!canNext) return; setNum(numNorm); setStep(2) }
   return <div className="pb-20"><Head title="Topup" back={back}/>
     {showContacts && <div className="fixed inset-0 z-[80] flex items-center justify-center px-4"><div className="absolute inset-0 bg-black/50" onClick={()=>setShowContacts(false)}/>
       <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[360px] p-5 space-y-2 max-h-[80dvh] overflow-y-auto">
@@ -723,19 +740,21 @@ function Topup({operator, back, bal, done, say, verify, initNum, initAmt, contac
         <button onClick={()=>setShowContacts(false)} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
     {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
-      <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {operator?`• ${operator}`:''}</span><I d={P.plus} size={26}/></div>
-      <div className="flex gap-2 mt-3 items-center"><span className="border border-gray-200 rounded-lg p-2.5 text-xl">📦</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>{ if(contacts && contacts.length) setShowContacts(true); else say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
-      <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>setAmt(e.target.value)} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
-      {[20,49,100,150].map(v=><button key={v} onClick={()=>setAmt(String(v))} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
+      <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {detectedName?`• ${detectedName}`:''}</span><I d={P.plus} size={26}/></div>
+      <div className="flex gap-2 mt-3 items-center"><span className="w-[46px] h-[46px] shrink-0 border border-gray-200 rounded-lg bg-white flex items-center justify-center overflow-hidden">{detectedLogo ? <img src={detectedLogo} alt={detectedName} className="max-w-[78%] max-h-[78%] object-contain"/> : <I d={P.phone} size={24} color="#9ca3af"/>}</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>{ if(contacts && contacts.length) setShowContacts(true); else say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
+      {num.trim()!=='' && !numOk && <p className="text-red-600 text-[13px] font-semibold mt-2">নম্বরটি 11 digit হতে হবে এবং 013, 014, 015, 016, 017, 018 বা 019 দিয়ে শুরু হতে হবে</p>}
+      <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>{ setAmt(e.target.value); setAmtTouched(true) }} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
+      {[20,49,100,150].map(v=><button key={v} onClick={()=>{ setAmt(String(v)); setAmtTouched(true) }} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
+      {amtTouched && !amtOk && <p className="text-red-600 text-[13px] font-semibold mt-2">কমপক্ষে ৳20 recharge করতে হবে</p>}
     </div>
-    <div className="flex justify-end px-4"><button onClick={next} className="bg-white shadow rounded-full px-8 py-3 font-bold">Next</button></div>
-    <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30"><button onClick={next} style={{background:G}} className="w-full text-white font-bold py-4 flex justify-between px-5"><span>Next</span><span>➤</span></button></div></>}
+    <div className="flex justify-end px-4"><button onClick={next} disabled={!canNext} className="bg-white shadow rounded-full px-8 py-3 font-bold disabled:opacity-50">Next</button></div>
+    <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-30"><button onClick={next} disabled={!canNext} style={{background:G}} className="w-full text-white font-bold py-4 flex justify-between px-5 disabled:opacity-60"><span>Next</span><span>➤</span></button></div></>}
     {step===2 && <div className="m-3 bg-white rounded-2xl shadow p-5 space-y-4">
       <h2 className="font-bold text-lg">Confirm Recharge</h2>
-      <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{operator||'Auto-detect'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{availMain(bal)}</p>
+      <p className="text-sm text-gray-600">Number: <b>{num}</b><br/>Operator: <b>{detectedName||'—'}</b><br/>Amount: <b>৳{amt}</b><br/>Main balance: ৳{availMain(bal)}</p>
       {+amt > availMain(bal) && <p className="text-sm font-semibold bg-red-50 border border-red-200 text-red-600 rounded-xl px-3 py-2.5">আপনার available balance ৳{availMain(bal)} — এই amount ({amt?`৳${amt}`:''}) পাঠানো যাবে না।</p>}
       <input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} placeholder="Enter your 4-digit PIN" type="password" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-      <button onClick={async ()=>{ const v = validateTargetNumber(num, operator); if(!v.ok){ say(v.error); setStep(1); return } if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, v.number, operator) }} disabled={+amt > availMain(bal)} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50">Send Request</button>
+      <button onClick={async ()=>{ if(!numOk){ setStep(1); return } if(pin.length<4){say('Enter a 4-digit PIN'); return} const ok = await verify(pin); if(!ok){ say('Wrong PIN'); return } done(+amt, numNorm, detectedName) }} disabled={+amt > availMain(bal)} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5 disabled:opacity-50">Send Request</button>
       <button onClick={()=>setStep(1)} className="w-full text-gray-500">Back</button>
     </div>}
   </div>
@@ -1166,7 +1185,7 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
   const [confirmLogout,setConfirmLogout]=useState(false)
   const [complainBusy,setComplainBusy]=useState(false); const [complainDone,setComplainDone]=useState(false)
   const referCode = `DREAMS${phone.replace(/\D/g,'').slice(-6)}`
-  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'বন্ধুদের সাথে DreamsTelecom share করুন।','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'আপনার দোকানের tally হিসাব Tally tab-এ দেখা যাবে।','Live recharge':'Live recharge হলো Recharge tab — operator বেছে topup request পাঠান। সম্পন্ন না হওয়া পর্যন্ত request টি Pending থাকে।','Notification':'সর্বশেষ ঘোষণা দেখতে Notice page-এ যান।','Change Pin':'আপনার 4-digit transaction PIN বদলান।','Change Password':'পাসওয়ার্ড বা PIN ভুলে গেছেন? Helpline-এ যোগাযোগ করুন — যাচাইয়ের পর আপনার access reset করে দেওয়া হবে।'}
+  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'বন্ধুদের সাথে DreamsTelecom share করুন।','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'আপনার দোকানের tally হিসাব Tally tab-এ দেখা যাবে।','Live recharge':'Live recharge হলো Recharge tab — নম্বর লিখলেই operator নিজে থেকে চেনা হয়ে যায়, তারপর topup request পাঠান। সম্পন্ন না হওয়া পর্যন্ত request টি Pending থাকে।','Notification':'সর্বশেষ ঘোষণা দেখতে Notice page-এ যান।','Change Pin':'আপনার 4-digit transaction PIN বদলান।','Change Password':'পাসওয়ার্ড বা PIN ভুলে গেছেন? Helpline-এ যোগাযোগ করুন — যাচাইয়ের পর আপনার access reset করে দেওয়া হবে।'}
   const submitComplain = async ()=>{
     if(complainBusy) return
     const text = v.trim()
@@ -1214,9 +1233,9 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
   </div></div>
 }
 function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void}){
-  const items:[string,string][]=[['Home','home'],['Live recharge','recharge'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
+  const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
-  const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='recharge') go('recharge','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
+  const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
   const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
   const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span></button>
   return <div className="fixed inset-0 z-40 flex justify-end"><div className="absolute inset-0 bg-black/50 dt-fade" onClick={close}/>
@@ -1228,7 +1247,7 @@ function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:
     </div></div>
 }
 function BottomNav({tab, go, openDrawer, setTab}:{tab:string; go:(r:string,t?:string)=>void; openDrawer:()=>void; setTab:(t:string)=>void}){
-  const items=[{id:'home',label:'Home',d:P.home,r:'home'},{id:'recharge',label:'Recharge',d:P.send,r:'recharge'},{id:'shop',label:'',d:P.cart,r:'shop'},{id:'tally',label:'Tally',d:P.book,r:'tally'},{id:'menu',label:'',d:P.menu,r:'menu'}]
+  const items=[{id:'home',label:'Home',d:P.home,r:'home'},{id:'recharge',label:'Recharge',d:P.send,r:'topup'},{id:'shop',label:'',d:P.cart,r:'shop'},{id:'tally',label:'Tally',d:P.book,r:'tally'},{id:'menu',label:'',d:P.menu,r:'menu'}]
   return <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] bg-white border-t border-gray-200 z-30 flex" style={{paddingBottom:'env(safe-area-inset-bottom)'}}>
     {items.map(it=>{ const active=tab===it.id; return <button key={it.id} onClick={()=>{ if(it.id==='menu'){openDrawer(); return} setTab(it.id); go(it.r, it.id)}} className="flex-1 flex flex-col items-center py-2 gap-0.5" style={active?{background:'#e6f9e8',borderRadius:10}:{}}><I d={it.d} size={26} color={G}/>{it.label && <span className="text-[13px] font-medium" style={{color:G}}>{it.label}</span>}</button>})}
   </nav>
