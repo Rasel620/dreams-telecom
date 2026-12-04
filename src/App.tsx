@@ -238,6 +238,18 @@ export default function App(){
   const [banners, setBanners] = useState<BannerItem[]>(BUILTIN_BANNERS)
   const [support, setSupport] = useState<SupportContacts>({ ...EMPTY_SUPPORT })
   const [dbError, setDbError] = useState('')
+  // U1 isolation: the DB banner is a WARNING driven only by the two core
+  // feeds — the user's own requests and their own user doc. coreFeedFailures
+  // tracks which core feeds are currently failing; a feed's next healthy
+  // snapshot removes its mark, and the banner clears once no core feed is
+  // failing. The banner never blocks submits (submit paths attempt their
+  // own write and surface that write's own result). Every other
+  // subscription — notices, catalogue, support, tally — fails in isolation
+  // via softErr: logged only, its section keeps its last/builtin state.
+  const coreFeedFailures = useRef(new Set<string>())
+  const coreFeedErr = (feed: string) => (e: Error) => { console.error(e); coreFeedFailures.current.add(feed); setDbError(DB_ERROR_MSG) }
+  const coreFeedOk = (feed: string) => { if (coreFeedFailures.current.delete(feed) && coreFeedFailures.current.size === 0) setDbError('') }
+  const softErr = (feature: string) => (e: Error) => { console.error(`[${feature}] subscription error (isolated)`, e) }
   const [showMain, setShowMain] = useState(false)
   const [showDrive, setShowDrive] = useState(false)
   const [toast, setToast] = useState('')
@@ -339,29 +351,33 @@ export default function App(){
   // The DB banner belongs to the signed-in app only: every entry into the
   // app stage starts with a clean slate, and a genuine post-login listener
   // failure (the subscriptions below) is what sets it again.
-  useEffect(()=>{ if(stage==='app') setDbError('') },[stage])
+  useEffect(()=>{ if(stage==='app'){ coreFeedFailures.current.clear(); setDbError('') } },[stage])
 
   // Data subscriptions only run once the app stage is reached, so catalogue,
   // notices and the scoped requests feed never fire before sign-in.
   useEffect(()=>{
     if(stage!=='app') return
-    const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
     feedReqReady.current = false
     feedNoticeReady.current = false
     // A manual refresh re-runs this effect (refreshKey): the first fresh
     // requests snapshot — or its error — ends the refresh spinner.
     const gen = refreshGen.current
-    const onReqErr = (e:Error)=>{ onErr(e); noteRefreshSnapshot(gen) }
-    const un1 = subscribeRequestsFor(phone, (list)=>{ feedReqReady.current = true; setRequests(list); noteRefreshSnapshot(gen) }, onReqErr)
-    const un2 = subscribeNotices((list)=>{ feedNoticeReady.current = true; setNotices(list) }, onErr)
+    // The requests feed is CORE: its failure raises the warning banner
+    // (coreFeedErr), and its next healthy snapshot clears its failure
+    // mark (coreFeedOk). It never blocks submits.
+    const onReqErr = (e:Error)=>{ coreFeedErr('requests')(e); noteRefreshSnapshot(gen) }
+    const un1 = subscribeRequestsFor(phone, (list)=>{ feedReqReady.current = true; coreFeedOk('requests'); setRequests(list); noteRefreshSnapshot(gen) }, onReqErr)
+    // Everything below is NON-core: an error degrades only its own
+    // feature (the section keeps its last/builtin state) — see softErr.
+    const un2 = subscribeNotices((list)=>{ feedNoticeReady.current = true; setNotices(list) }, softErr('notices'))
     const keep = <T,>(set: (v: T[]) => void) => (list: T[]) => { if (list.length) set(list) }
-    const un4 = subscribeOperators(keep(setOperators), onErr)
-    const un5 = subscribeOffers(keep(setRegOffers), onErr)
-    const un6 = subscribeDrivePacks(keep(setDriveOffers), onErr)
-    const un7 = subscribeBillers(keep(setBillers), onErr)
-    const un8 = subscribePayMethods(keep(setPayMethods), onErr)
-    const un9 = subscribeBanners(keep(setBanners), onErr)
-    const un10 = subscribeSupport(setSupport, onErr)
+    const un4 = subscribeOperators(keep(setOperators), softErr('operators'))
+    const un5 = subscribeOffers(keep(setRegOffers), softErr('offers'))
+    const un6 = subscribeDrivePacks(keep(setDriveOffers), softErr('drivePacks'))
+    const un7 = subscribeBillers(keep(setBillers), softErr('billers'))
+    const un8 = subscribePayMethods(keep(setPayMethods), softErr('payMethods'))
+    const un9 = subscribeBanners(keep(setBanners), softErr('banners'))
+    const un10 = subscribeSupport(setSupport, softErr('support'))
     // Shop tally: one-time migration of any pre-sync local entries, then
     // the live subcollection feed. An empty delivery never wipes the
     // local cache view (adds/deletes update state optimistically anyway).
@@ -371,13 +387,14 @@ export default function App(){
     // the same top-up with staff rights on its start.
     void ensureCatalogSeed().catch(e => console.error('Catalogue top-up failed', e))
     void migrateLegacyTally(phone)
-    const un11 = subscribeTally(phone, (list)=>{ if(list.length) setTally(list) }, onErr)
+    const un11 = subscribeTally(phone, (list)=>{ if(list.length) setTally(list) }, softErr('tally'))
     return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11() }
   },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
-    const onErr = (e:Error)=>{ console.error(e); setDbError(DB_ERROR_MSG) }
-    return subscribeUserDoc(phone, u=>{ if(u){ setUserDoc(u); setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive, holdMain: u.holdMain ?? 0, holdDrive: u.holdDrive ?? 0 } })) } }, onErr)
+    // The own user doc is the other CORE feed: failure raises the warning
+    // banner; every delivered snapshot (even a null doc) marks it healthy.
+    return subscribeUserDoc(phone, u=>{ coreFeedOk('userDoc'); if(u){ setUserDoc(u); setBalances(prev=>({ ...prev, [phone]: { main: u.main, drive: u.drive, holdMain: u.holdMain ?? 0, holdDrive: u.holdDrive ?? 0 } })) } }, coreFeedErr('userDoc'))
   },[stage, session, phone, refreshKey])
 
   // The profile's shopName (Firestore) is the durable copy of the shop
@@ -389,7 +406,7 @@ export default function App(){
 
   const addHist = (type:string,title:string,detail:string,amount:number)=> setHist(h=>[{id:Date.now(),type,title,detail,amount,date:nowStr(),status:'Success' as ReqStatus},...h])
   const go = (r:string, t?:string)=>{ if(r==='drive') setDriveOp(null); if(r==='offers') setRegOp(null); if(r==='topup') setTopupSeed({ num:'', amt:'20', nonce:Date.now() }); setRoute(r); if(t) setTab(t); setDrawer(false); window.scrollTo(0,0) }
-  const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); setDbError(''); setAuthView('login'); setStage('login') }
+  const logout = async ()=>{ if(isFirebaseReady){ await signOutUser() } localStorage.removeItem('dt_session'); setSession(null); setUserDoc(null); coreFeedFailures.current.clear(); setDbError(''); setAuthView('login'); setStage('login') }
   const addContact = (u:UserT)=>{ setContacts(c=> c.some(x=>x.mobile===u.mobile)? c : [...c, u]) }
 
   // ── Shop name + tally (Firestore-synced; state updates are optimistic
@@ -462,7 +479,9 @@ export default function App(){
   }
 
   const submitRequestQuiet = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>): Promise<boolean>=>{
-    if(dbError){ say(DB_ERROR_MSG); return false }
+    // No global-error pre-check (U1): the write itself is attempted and
+    // its own outcome is what the user sees — a listener failure in any
+    // feature area can no longer refuse a submit up front.
     const req: Req = { ...r, id: Date.now(), userPhone: phone, status: 'Pending', date: nowStr(), ts: Date.now() }
     try{
       if(r.credit){
@@ -491,7 +510,9 @@ export default function App(){
     }catch(e){
       console.error(e)
       if(e instanceof Error && e.message===INSUFFICIENT_BALANCE_MSG){ say(INSUFFICIENT_BALANCE_MSG); return false }
-      setDbError(DB_ERROR_MSG); say(DB_ERROR_MSG); return false
+      // The write's own failure is surfaced as-is (toast) — it does NOT
+      // raise the global banner or poison later submits (U1).
+      say(DB_ERROR_MSG); return false
     }
   }
   const submitRequest = async (r: Omit<Req,'id'|'status'|'date'|'ts'|'userPhone'>)=>{
@@ -690,7 +711,6 @@ export default function App(){
     {route==='success' && <SuccessPage go={go}/>}
     {route==='detail' && <DetailPage title={detail} back={()=>go('home','home')} say={say} logout={logout} bal={bal} phone={phone} verifyPinFn={async (pin:string)=>{ if(!isFirebaseReady) return true; return verifyPin(phone, pin) }} setPinFn={async (pin:string)=>{ await dbSetPin(phone, pin); setUserDoc(prev=> prev ? { ...prev, mustChangePin:false } : prev) }} onComplain={async (text:string)=>{ try{ await createComplaint({ userPhone: phone, name: userDoc?.name || '', text }); return true }catch(e){ console.error(e); return false } }} />}
     {route==='transfer' && <TransferPage back={()=>go('home','home')} bal={bal} done={async (amt,from)=>{
-      if(dbError){ say(DB_ERROR_MSG); return }
       const kind = (from==='drive' ? 'drive' : 'main') as 'main'|'drive'
       // Pre-check against AVAILABLE (un-held) balance; the transactional
       // hold in submitRequest re-checks this before creating anything.
