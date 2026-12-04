@@ -15,3 +15,6 @@ button:focus-visible:has(.dt-circle), a:focus-visible:has(.dt-circle){outline:no
 .dt-fade{animation:dt-fade-in .25s ease-out}
 @keyframes dt-marquee{from{transform:translateX(100%)}to{transform:translateX(-100%)}}
 .dt-marquee{display:inline-block;min-width:100%;animation:dt-marquee 16s linear infinite}
+/* Hidden-scrollbar utility for the banner carousel's swipe row
+   (Firefox uses the inline scrollbar-width style; this covers WebKit). */
+.dt-noscroll::-webkit-scrollbar{display:none}

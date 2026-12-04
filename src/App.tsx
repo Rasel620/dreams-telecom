@@ -5,7 +5,7 @@ import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
 import { BILLER_LOGOS } from './billerLogos'
-import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, BUILTIN_PRODUCT_CATEGORIES, BUILTIN_PRODUCTS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addCustomer, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteCustomer, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateKhata, migrateLegacyTally, normalizeCustomers, normalizeTallyEntries, productPrice, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeCustomers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeProductCategories, subscribeProducts, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateCustomer, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type KhataCustomer, type OfferItem, type OperatorItem, type PayMethodItem, type ProductCategoryItem, type ProductItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, BUILTIN_PRODUCT_CATEGORIES, BUILTIN_PRODUCTS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addCustomer, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteCustomer, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateKhata, migrateLegacyTally, normalizeCustomers, normalizeTallyEntries, productPrice, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeCustomers, subscribeDrivePacks, subscribeLevelShop, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeProductCategories, subscribeProducts, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateCustomer, updateTallyEntry, verifyPin, EMPTY_LEVEL_SHOP, type Adj, type BannerItem, type BillerItem, type KhataCustomer, type LevelShopConfig, type OfferItem, type OperatorItem, type PayMethodItem, type ProductCategoryItem, type ProductItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -24,7 +24,7 @@ const availDrive = (b: Bal) => b.drive - (b.holdDrive ?? 0)
 type ReqStatus = 'Pending' | 'Success' | 'Rejected'
 type Hist = { id: number; type: string; title: string; detail: string; amount: number; date: string; status?: ReqStatus; local?: boolean; adj?: boolean; target?: string; operator?: string }
 type Offer = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; kind: string }
-type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number; level?: number }
 type NoticeT = { id: number; title: string; text: string; date: string }
 type UserT = { name: string; mobile: string }
 type Stage = 'boot' | 'login' | 'devicePin' | 'changePin' | 'app'
@@ -117,6 +117,7 @@ const P = {
   key:'M2 15.5a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0 M11.4 11.6 21 2 M15.5 7.5l3 3L22 7l-3-3',
   logout:'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
   gift:'M20 12v10H4V12 M2 7h20v5H2z M12 22V7 M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z',
+  gem:'M6 3h12l4 6-10 12L2 9z M2 9h20 M12 21L8.5 9 10.5 3 M12 21l3.5-12L13.5 3',
   share:'M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 6l-4-4-4 4 M12 2v13',
   message:'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z M12 8v4 M12 16h.01',
   file:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M9 13h6 M9 17h6',
@@ -282,6 +283,9 @@ export default function App(){
   // subscription only ever hides a link the admin explicitly turned off;
   // a failed feed leaves the last state (all visible) — see softErr.
   const [quickLinks, setQuickLinks] = useState<QuickLinksState>({ ...ALL_QUICK_LINKS_ON })
+  // Level Shop config (config/commission): rates/prices/benefits per
+  // level, maintained by the admin. All-zero default until it streams in.
+  const [levelConfig, setLevelConfig] = useState<LevelShopConfig>(EMPTY_LEVEL_SHOP)
   const [dbError, setDbError] = useState('')
   // U1 isolation: the DB banner is a WARNING driven only by the two core
   // feeds — the user's own requests and their own user doc. coreFeedFailures
@@ -456,7 +460,11 @@ export default function App(){
     // the catalogue — a failure leaves the built-in samples in place.
     const un15 = subscribeProducts(keep(setProducts), softErr('products'))
     const un16 = subscribeProductCategories(keep(setProductCategories), softErr('productCategories'))
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13(); un14(); un15(); un16() }
+    // Level Shop config: NON-core like the catalogue — a failure (e.g.
+    // rules not yet republished for config/commission) just leaves the
+    // all-zero defaults, so the shop shows levels as unavailable.
+    const un17 = subscribeLevelShop(setLevelConfig, softErr('levelShop'))
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13(); un14(); un15(); un16(); un17() }
   },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -551,6 +559,26 @@ export default function App(){
     if (total > 100000) { say('দুঃখিত — একবারে সর্বোচ্চ ৳100,000-এর অর্ডার করা যাবে'); return }
     requirePin(`অর্ডার করুন — ${p.name} × ${qty} — ৳${total}`, () => {
       submitRequest({ type: 'Order', title: p.name, detail: `Qty ${qty} × ৳${unit} = ৳${total} • Delivery: ${dName} • ${dPhone} • ${dAddress}`, amount: total, kind: 'main' })
+    })
+  }
+
+  // ── Level Shop purchase: buying a level is a REQUEST, never an
+  // instant self-serve change (users cannot write their own level or
+  // balance). A held 'Level Purchase' request of kind main is created
+  // through the normal PIN-gated submit; Dreams Desk settles it on
+  // approve and sets the level in the same operation, or releases the
+  // hold on reject. The target tier rides in the structured `level`
+  // field; the title carries the tier name for History/notifications.
+  const myLevel = userDoc?.level ?? 1
+  const pendingLevelPurchase = requests.some(r => r.userPhone === phone && r.type === 'Level Purchase' && r.status === 'Pending')
+  const buyLevel = (lv: number) => {
+    const price = levelConfig.prices[String(lv) as keyof LevelShopConfig['prices']] ?? 0
+    if (!(lv === 2 || lv === 3 || lv === 4) || lv <= myLevel) return
+    if (!(price > 0)) { say('এই level টি এখনো কেনার জন্য available নয়'); return }
+    if (price > 100000) { say('দুঃখিত — এই level-এর দাম সীমার বাইরে, Helpline-এ যোগাযোগ করুন'); return }
+    if (pendingLevelPurchase) { say('একটি Level কেনার request pending আছে'); return }
+    requirePin(`Level কিনুন — ${LEVEL_NAMES[lv]} — ৳${price}`, () => {
+      submitRequest({ type: 'Level Purchase', title: `Level — ${LEVEL_NAMES[lv]}`, detail: `${LEVEL_NAMES[lv]} level কিনছেন — ৳${price}`, amount: price, kind: 'main', level: lv })
     })
   }
 
@@ -710,9 +738,10 @@ export default function App(){
     const out: NotifEntry[] = []
     for(const r of requests){
       if(r.userPhone!==phone) continue
-      // Shop orders read as "অর্ডার" in Bangla; every other type keeps
-      // its stored English type name, as before.
-      const typeBn = r.type==='Order' ? 'অর্ডার' : r.type
+      // Shop orders read as "অর্ডার" in Bangla; a Level Purchase reads
+      // as "{Tier} level" so the outcome names the tier that was bought;
+      // every other type keeps its stored English type name, as before.
+      const typeBn = r.type==='Order' ? 'অর্ডার' : r.type==='Level Purchase' ? `${LEVEL_NAMES[r.level ?? 0] ?? 'Level'} level` : r.type
       if(r.status==='Success') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'success', title:`আপনার ${typeBn} ৳${r.amount} সফল হয়েছে`, detail:r.detail || r.title, when:relTime(r.ts, r.date) })
       else if(r.status==='Rejected') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'rejected', title:`আপনার ${typeBn} ৳${r.amount} হয়নি`, detail:[r.detail || r.title, r.reason ? `কারণ: ${r.reason}` : ''].filter(Boolean).join(' • '), when:relTime(r.ts, r.date) })
     }
@@ -807,7 +836,7 @@ export default function App(){
         {contacts.map((c,i)=><button key={i} onClick={()=>{ contactPick.apply(normalizeMobile(c.mobile)); setContactPick(null) }} className="w-full text-left bg-gray-50 hover:bg-gray-100 rounded-xl px-4 py-3"><b>{c.name}</b><div className="text-sm text-gray-500">{c.mobile}</div></button>)}
         <button onClick={()=>setContactPick(null)} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
-    {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout} notifUnread={notifUnread}/>}
+    {drawer && <Drawer phone={phone} name={userDoc?.name||''} level={userDoc?.level ?? 1} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout} notifUnread={notifUnread}/>}
     {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices} onRefresh={doRefresh} refreshing={refreshing} quickLinks={quickLinks}/>}
     {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)} operators={operators.filter(o=>o.active!==false)}/>}
     {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} pastReqs={requests} operators={operators} back={()=>go('home','home')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • Operator: ${op} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
@@ -842,6 +871,7 @@ export default function App(){
       requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })
     }}/>}
     {route==='shop' && <ShopPage products={products} categories={productCategories} userName={userDoc?.name||''} userPhone={phone} avail={availMain(bal)} placeOrder={placeOrder} say={say}/>}
+    {route==='levels' && <LevelShopPage config={levelConfig} myLevel={myLevel} avail={availMain(bal)} pending={pendingLevelPurchase} buyLevel={buyLevel} back={()=>go('home','home')}/>}
     {route==='tally' && <KhataPage shop={shop} setShop={handleShopName} tally={tally} customers={customers} onAddCustomer={addCustomerH} onEditCustomer={editCustomerH} onDeleteCustomer={removeCustomerH} onAddEntry={addTally} onDeleteEntry={removeTally} onMaterialize={materializeCustomer} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))} onRefresh={doRefresh} refreshing={refreshing}/>}
     {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')} sndOn={sndOn} onToggleSound={toggleSound}/>}
@@ -1038,7 +1068,7 @@ function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?
  *  History page. */
 function RecentHist({hist, go, onRefresh, refreshing}:{hist:Hist[]; go:(r:string)=>void; onRefresh:()=>void; refreshing:boolean}){
   const list = hist.slice(0,5)
-  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Order' ? '🛍️' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : t==='Adjustment' ? '💵' : '🕐'
+  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Order' ? '🛍️' : t==='Level Purchase' ? '💎' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : t==='Adjustment' ? '💵' : '🕐'
   return <div>
     <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg">History</h2><button onClick={onRefresh} disabled={refreshing} aria-label="Refresh" title="Refresh" className="ml-2 w-10 h-10 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center active:scale-95 disabled:opacity-70"><span className={refreshing ? 'animate-spin inline-flex' : 'inline-flex'}><I d={P.refresh} size={20} color={G}/></span></button><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">সব দেখুন</button></div>
     {!list.length ? <p className="px-4 py-6 text-center text-gray-400">এখনো কোনো request করা হয়নি</p> :
@@ -1049,21 +1079,46 @@ function RecentHist({hist, go, onRefresh, refreshing}:{hist:Hist[]; go:(r:string
     </button>)}</div>}
   </div>
 }
-/** Banner carousel shared by Home and the Recharge page: auto-advances
- *  every ~4 seconds, dots are tappable, and with no banners it renders
- *  nothing at all (no placeholder box). */
+/** Banner carousel shared by Home and the Recharge page: a swipeable
+ *  scroll-snap row that ALSO auto-advances every ~4 seconds (looping
+ *  back to the first slide). Any manual interaction (touch, pointer,
+ *  wheel, dot tap) pauses the auto-advance for ~8 seconds so it never
+ *  fights the user. A banner with an imageUrl renders as an image
+ *  banner; one without renders as the classic text banner — both share
+ *  the SAME fixed slide height, so the page never jumps while rotating.
+ *  Dots show only with 2+ banners; with none the area renders nothing
+ *  at all (no placeholder box), and with exactly 1 there is no
+ *  auto-scroll. Only ON banners reach this component (callers filter). */
 function BannerCarousel({items}:{items:BannerItem[]}){
+  const trackRef = useRef<HTMLDivElement>(null)
+  const pauseUntilRef = useRef(0)
   const [idx,setIdx]=useState(0)
-  useEffect(()=>{ setIdx(0) },[items.length])
+  const count = items.length
+  useEffect(()=>{ setIdx(0); trackRef.current?.scrollTo({left:0}) },[count])
   useEffect(()=>{
-    if(items.length<2) return
-    const t=setInterval(()=>setIdx(i=>(i+1)%items.length), 4000)
+    if(count<2) return
+    const t=setInterval(()=>{
+      if(Date.now() < pauseUntilRef.current) return
+      const el = trackRef.current; if(!el) return
+      const w = el.clientWidth; if(!w) return
+      const next = (Math.round(el.scrollLeft / w) + 1) % count
+      el.scrollTo({ left: next * w, behavior: 'smooth' })
+    }, 4000)
     return ()=>clearInterval(t)
-  },[items.length])
-  if(!items.length) return null
-  const cur=items[Math.min(idx, items.length-1)]
-  return <div className="px-3 mt-2"><div className="rounded-2xl h-[150px] flex items-center justify-center text-center px-6 transition-all" style={{background:cur.bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{cur.text}</span></div>
-  <div className="flex justify-center gap-2 mt-2">{items.map((b,i)=><button key={b.id} onClick={()=>setIdx(i)} aria-label={`Banner ${i+1}`} className="w-2.5 h-2.5 rounded-full" style={{background: i===Math.min(idx,items.length-1)?G:'#ccc'}}/>)}</div></div>
+  },[count])
+  if(!count) return null
+  const interact = ()=>{ pauseUntilRef.current = Date.now() + 8000 }
+  const onScroll = ()=>{ const el = trackRef.current; if(!el) return; const w = el.clientWidth; if(w>0) setIdx(Math.max(0, Math.min(count-1, Math.round(el.scrollLeft / w)))) }
+  const goTo = (i:number)=>{ interact(); const el = trackRef.current; if(el) el.scrollTo({ left: i * el.clientWidth, behavior: 'smooth' }) }
+  return <div className="px-3 mt-2">
+    <div ref={trackRef} onScroll={onScroll} onPointerDown={interact} onTouchStart={interact} onWheel={interact}
+      className="dt-noscroll flex overflow-x-auto snap-x snap-mandatory rounded-2xl" style={{ scrollbarWidth: 'none' }}>
+      {items.map(b => b.imageUrl
+        ? <div key={b.id} className="snap-center shrink-0 w-full h-[150px]"><img src={b.imageUrl} alt={b.text || 'Banner'} draggable={false} className="w-full h-full object-cover rounded-2xl"/></div>
+        : <div key={b.id} className="snap-center shrink-0 w-full h-[150px] flex items-center justify-center text-center px-6 rounded-2xl" style={{background:b.bg}}><span className="text-green-300 font-mono text-2xl tracking-widest border border-green-500 px-4 py-2">{b.text}</span></div>)}
+    </div>
+    {count>1 && <div className="flex justify-center gap-2 mt-2">{items.map((b,i)=><button key={b.id} onClick={()=>goTo(i)} aria-label={`Banner ${i+1}`} className="w-2.5 h-2.5 rounded-full" style={{background: i===idx?G:'#ccc'}}/>)}</div>}
+  </div>
 }
 /** One-line scrolling notice under the Home top bar: the latest notice,
  *  marquee-style. Renders nothing when there are no notices. */
@@ -1535,6 +1590,76 @@ function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem
 // ── Shop — the owner's mini e-commerce (bottom-nav Shop tab) ───────────────
 // Products + categories are an admin-managed catalogue (Dreams Desk →
 // Manage → Products); only ON products show. Buying creates a held
+// Level Shop: the four commission tiers (1 Normal · 2 Silver · 3 Gold ·
+// 4 Diamond) with the admin-set price, per-৳1000 commission rate and
+// benefits text (config/commission, streamed live). Buying a higher
+// level sends a held 'Level Purchase' request through App.buyLevel
+// (confirm sheet here → app-level PIN gate → request → success screen);
+// the level itself only changes when the admin approves. No balance or
+// hold wording appears anywhere on this page.
+function LevelShopPage({ config, myLevel, avail, pending, buyLevel, back }: {
+  config: LevelShopConfig; myLevel: number; avail: number; pending: boolean;
+  buyLevel: (lv: number) => void; back: () => void
+}) {
+  const [confirmLv, setConfirmLv] = useState<number | null>(null)
+  const levels = [1, 2, 3, 4]
+  const priceOf = (lv: number) => config.prices[String(lv) as keyof LevelShopConfig['prices']] ?? 0
+  const rateOf = (lv: number) => config.rates[String(lv) as keyof LevelShopConfig['rates']] ?? 0
+  const descOf = (lv: number) => (config.descriptions[String(lv) as keyof LevelShopConfig['descriptions']] ?? '').trim()
+  const confirmPrice = confirmLv !== null ? priceOf(confirmLv) : 0
+  const short = confirmLv !== null && avail < confirmPrice
+  return <div className="pb-10">
+    <Head title="Level Shop" back={back} />
+    <div className="px-4 mt-3 space-y-3">
+      <p className="text-sm text-gray-500">Level যত বেশি, Recharge ও Regular Offer-এ commission তত বেশি। পছন্দের level কিনুন — request টি approve হলেই আপনার level বদলে যাবে।</p>
+      {pending && <div className="bg-amber-50 border border-amber-200 text-amber-800 text-sm font-semibold rounded-xl px-3 py-2.5">একটি Level কেনার request pending আছে — সেটি সম্পন্ন হলে আবার কিনতে পারবেন।</div>}
+      {levels.map(lv => {
+        const tint = LEVEL_TINTS[lv] ?? LEVEL_TINTS[1]
+        const price = priceOf(lv)
+        const desc = descOf(lv)
+        const isCurrent = lv === myLevel
+        const isLower = lv < myLevel
+        return <div key={lv} className={`bg-white rounded-2xl shadow-sm border ${isCurrent ? 'border-[#00b517]' : 'border-gray-100'} overflow-hidden`}>
+          <div className="flex items-center gap-2 px-4 pt-3.5">
+            <span className="text-lg font-extrabold text-[#1e3a5f]">{LEVEL_NAMES[lv]}</span>
+            <LevelBadge level={lv} />
+            <span className="ml-auto font-extrabold text-[#1e3a5f]">{lv === 1 ? 'ফ্রি' : price > 0 ? `৳${price}` : '—'}</span>
+          </div>
+          <div className="px-4 pb-4 pt-2 space-y-2">
+            <p className="text-sm text-gray-600">Recharge ও Regular Offer-এ প্রতি ৳১০০০-এ <b style={{ color: tint.color }}>৳{rateOf(lv)}</b> commission</p>
+            {desc && <p className="text-sm text-gray-600 whitespace-pre-wrap bg-gray-50 rounded-xl px-3 py-2.5">{desc}</p>}
+            {isCurrent && <div className="text-sm font-bold text-[#009414] bg-[#e6f9e8] rounded-xl px-3 py-2.5 text-center">আপনার বর্তমান Level</div>}
+            {isLower && <div className="text-center text-gray-300 font-bold select-none">—</div>}
+            {lv > myLevel && (price > 0
+              ? <button disabled={pending} onClick={() => setConfirmLv(lv)} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-50" style={{ background: G }}>কিনুন — ৳{price}</button>
+              : <div className="text-sm font-semibold text-gray-400 bg-gray-50 rounded-xl px-3 py-2.5 text-center">এখনো কেনার জন্য available নয়</div>)}
+            {lv > myLevel && pending && price > 0 && <p className="text-xs text-amber-700 font-semibold text-center">একটি Level কেনার request pending আছে</p>}
+          </div>
+        </div>
+      })}
+    </div>
+    {confirmLv !== null && <div className="fixed inset-0 z-40 bg-black/50 flex items-end sm:items-center justify-center" onClick={() => setConfirmLv(null)}>
+      <div className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 space-y-3" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2">
+          <h3 className="text-lg font-extrabold text-[#1e3a5f]">Level কিনুন</h3>
+          <LevelBadge level={confirmLv} />
+        </div>
+        <div className="text-sm text-gray-600 space-y-1.5">
+          <div className="flex justify-between"><span>Level</span><b className="text-slate-800">{LEVEL_NAMES[confirmLv]}</b></div>
+          <div className="flex justify-between"><span>দাম</span><b className="text-slate-800">৳{confirmPrice}</b></div>
+          <div className="flex justify-between"><span>আপনার available balance (Main)</span><b className="text-slate-800">৳{avail}</b></div>
+        </div>
+        {short && <p className="text-sm font-semibold text-red-500">{INSUFFICIENT_BALANCE_MSG}</p>}
+        <p className="text-xs text-gray-400">Confirm করলে একটি request পাঠানো হবে — approve হলেই আপনার level {LEVEL_NAMES[confirmLv]} হয়ে যাবে।</p>
+        <div className="flex gap-2">
+          <button onClick={() => setConfirmLv(null)} className="flex-1 border border-gray-200 text-gray-600 font-bold rounded-xl py-3">বাতিল</button>
+          <button disabled={short} onClick={() => { const lv = confirmLv; setConfirmLv(null); buyLevel(lv) }} className="flex-1 text-white font-bold rounded-xl py-3 disabled:opacity-50" style={{ background: G }}>Confirm করুন</button>
+        </div>
+      </div>
+    </div>}
+  </div>
+}
+
 // 'Order' request paid from the Main balance (App.placeOrder): the
 // admin approves (delivered → settled) or rejects (hold released) from
 // Dreams Desk, exactly like every other request. Views: grid → product
@@ -2026,7 +2151,7 @@ function KhataPage({ shop, setShop, tally, customers, onAddCustomer, onEditCusto
 
 function HistoryPage({hist, back, onRepeat, onRefresh, refreshing}:{hist:Hist[]; back:()=>void; onRepeat:(h:Hist)=>void; onRefresh:()=>void; refreshing:boolean}){
   const [typeF,setTypeF]=useState('All'); const [statusF,setStatusF]=useState('All')
-  const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Order',h=>h.type==='Order'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
+  const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Order',h=>h.type==='Order'],['Level',h=>h.type==='Level Purchase'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
   const statusChips=['All','Pending','Success','Rejected']
   const matchType = (typeChips.find(([l])=>l===typeF) ?? typeChips[0])[1]
   // Old localStorage entries carry no real status, so a specific status
@@ -2218,16 +2343,25 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
       : <button onClick={()=>setConfirmLogout(true)} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>)}
   </div></div>
 }
-function Drawer({phone, close, go, setDetail, logout, notifUnread}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void; notifUnread?:number}){
+/** Commission tier names for the user-doc `level` field (1–4), assigned
+ *  by the admin only. Mirrors LEVEL_NAMES in Dreams Desk. */
+const LEVEL_NAMES:Record<number,string>={1:'Normal',2:'Silver',3:'Gold',4:'Diamond'}
+const LEVEL_TINTS:Record<number,{bg:string;color:string}>={1:{bg:'#e6f9e8',color:'#009414'},2:{bg:'#e2e8f0',color:'#475569'},3:{bg:'#fef3c7',color:'#b45309'},4:{bg:'#cffafe',color:'#0e7490'}}
+function LevelBadge({level}:{level:number}){
+  const lv = level===2||level===3||level===4 ? level : 1
+  const t = LEVEL_TINTS[lv]
+  return <span className="inline-block text-[11px] font-extrabold px-2 py-0.5 rounded-full tracking-wide" style={{background:t.bg,color:t.color}}>{LEVEL_NAMES[lv]}</span>
+}
+function Drawer({phone, name, level, close, go, setDetail, logout, notifUnread}:{phone:string; name:string; level:number; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void; notifUnread?:number}){
   const [confirmLogout,setConfirmLogout]=useState(false)
-  const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','tally'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
+  const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','tally'],['Level Shop','levels'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
   const tap=(label:string, r:string)=>{ if(label==='Logout'){ setConfirmLogout(true); return } if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='tally') go('tally','tally'); else go(r) }
-  const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
+  const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Level Shop':P.gem,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
   const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span>{label==='Notification' && !!notifUnread && notifUnread>0 && <span className="ml-auto bg-red-500 text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0">{notifUnread>99?'99+':notifUnread}</span>}</button>
   return <div className="fixed inset-0 z-40 flex justify-end"><div className="absolute inset-0 bg-black/50 dt-fade" onClick={close}/>
     <div className="dt-drawer relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
-      <div style={{background:G}} className="p-5 pt-8 relative"><button onClick={close} aria-label="Close menu" className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center"><I d={P.x} size={18} color="#fff"/></button><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div></div>
+      <div style={{background:G}} className="p-5 pt-8 relative"><button onClick={close} aria-label="Close menu" className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center"><I d={P.x} size={18} color="#fff"/></button><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div>{name && <div className="text-white/85 font-semibold text-[15px] mt-0.5">{name}</div>}<div className="mt-2"><button onClick={()=>go('levels')} aria-label="Level Shop" className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/80"><LevelBadge level={level}/></button></div></div>
       <div className="py-2">{items.map(([l,r])=><Row key={l} label={l} r={r}/>)}</div>
       <div className="border-t px-5 pt-3 pb-1 text-gray-400 font-semibold">Others</div>
       <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={P.headset} size={18} color={G}/></span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>

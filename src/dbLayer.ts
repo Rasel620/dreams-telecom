@@ -64,10 +64,17 @@ export type { User }
 
 export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
-export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
+export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number; level?: number }
 export type NoticeT = { id: number; title: string; text: string; date: string }
 export type UserT = { name: string; mobile: string; referredBy?: string }
-export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; shopName?: string; referredBy?: string; lastLogin?: { at: string; deviceId: string } }
+export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; shopName?: string; referredBy?: string; lastLogin?: { at: string; deviceId: string }; level: number }
+
+/** Commission level on the user doc (1 Normal · 2 Silver · 3 Gold ·
+ *  4 Diamond), assigned by the admin only — the rules' self-update
+ *  whitelist excludes it. Absent / out-of-range reads as 1 (Normal). */
+function toLevelNum(v: unknown): number {
+  return v === 2 || v === 3 || v === 4 ? v : 1
+}
 
 /** Bangla message shown when a spending request exceeds the available
  *  (un-held) balance. The transaction aborts with this exact message. */
@@ -237,7 +244,7 @@ export async function ensureUserProfile(phone: string, uid: string): Promise<Use
       // throwing (a throw here used to surface as a bogus "database isn't
       // reachable" banner on the login / sign-up screens).
     }
-    const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false }
+    const profile: UserDoc & { mobile: string } = { name: 'User', mobile: phone, uid, main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false, level: 1 }
     try {
       // Minimal rules-legal create (doc id = own phone, own uid, balances
       // omitted). Merge mode, so a doc the sign-up flow created in the
@@ -246,7 +253,7 @@ export async function ensureUserProfile(phone: string, uid: string): Promise<Use
     } catch { /* the sign-up flow creates the full profile; don't block login */ }
     return profile
   }
-  return lsUserDoc(phone) ?? { name: 'User', main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false }
+  return lsUserDoc(phone) ?? { name: 'User', main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false, level: 1 }
 }
 
 export async function signOutUser(): Promise<void> {
@@ -269,6 +276,7 @@ function toUserDoc(data: Record<string, unknown> | undefined): UserDoc | null {
     shopName: (data.shopName as string) || undefined,
     referredBy: (data.referredBy as string) || undefined,
     lastLogin: data.lastLogin as { at: string; deviceId: string } | undefined,
+    level: toLevelNum(data.level),
   }
 }
 
@@ -280,7 +288,7 @@ function lsUserDoc(phone: string): UserDoc | null {
   const bal: LsBal | undefined = balances?.[phone] ?? (phone === DEMO_PHONE ? lsBalances()[phone] : undefined)
   if (!u && !bal) return null
   const pins = load<Record<string, string>>('dt_pins', {})
-  return { name: u?.name ?? 'User', main: bal?.main ?? 0, drive: bal?.drive ?? 0, holdMain: bal?.holdMain ?? 0, holdDrive: bal?.holdDrive ?? 0, pinHash: pins[phone] }
+  return { name: u?.name ?? 'User', main: bal?.main ?? 0, drive: bal?.drive ?? 0, holdMain: bal?.holdMain ?? 0, holdDrive: bal?.holdDrive ?? 0, pinHash: pins[phone], level: toLevelNum((u as { level?: unknown } | undefined)?.level) }
 }
 
 /** One-off read of a single user doc (same shape subscribeUserDoc delivers). */
@@ -798,6 +806,51 @@ export function subscribeQuickLinks(cb: (s: QuickLinksState) => void, onErr: (e:
   return () => {}
 }
 
+// ── Level Shop config (config/commission) ──────────────────────────────────
+// The levels setup the admin maintains in Dreams Desk → Settings:
+// { rates, prices, descriptions } keyed "1".."4" (1 Normal · 2 Silver ·
+// 3 Gold · 4 Diamond) — commission rate per ৳1000, the price to BUY the
+// level, and the admin's benefits text. Read-only here (rules: any
+// signed-in user reads, admin writes). Until the doc exists — or the
+// rules are republished — the shop renders the all-zero default.
+export type LevelShopConfig = { rates: Record<'1' | '2' | '3' | '4', number>; prices: Record<'1' | '2' | '3' | '4', number>; descriptions: Record<'1' | '2' | '3' | '4', string> }
+export const EMPTY_LEVEL_SHOP: LevelShopConfig = {
+  rates: { '1': 0, '2': 0, '3': 0, '4': 0 },
+  prices: { '1': 0, '2': 0, '3': 0, '4': 0 },
+  descriptions: { '1': '', '2': '', '3': '', '4': '' },
+}
+
+function toLevelShop(data: Record<string, unknown> | undefined): LevelShopConfig {
+  const money = (raw: unknown) => {
+    const src = (raw ?? {}) as Record<string, unknown>
+    const out = { ...EMPTY_LEVEL_SHOP.rates }
+    for (const k of ['1', '2', '3', '4'] as const) {
+      const v = src[k]
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v
+    }
+    return out
+  }
+  const rawDesc = (data?.descriptions ?? {}) as Record<string, unknown>
+  const descriptions = { ...EMPTY_LEVEL_SHOP.descriptions }
+  for (const k of ['1', '2', '3', '4'] as const) {
+    if (typeof rawDesc[k] === 'string') descriptions[k] = rawDesc[k] as string
+  }
+  return { rates: money(data?.rates), prices: money(data?.prices), descriptions }
+}
+
+export function subscribeLevelShop(cb: (c: LevelShopConfig) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    return onSnapshot(doc(db, 'config', 'commission'),
+      snap => cb(snap.exists() ? toLevelShop(snap.data() as Record<string, unknown>) : { ...EMPTY_LEVEL_SHOP }),
+      err => onErr(err))
+  }
+  // Fallback tolerance: the stored value may be the full config shape or
+  // an older bare rates map.
+  const raw = load<Record<string, unknown>>('dt_commission', {})
+  cb(toLevelShop('rates' in raw || 'prices' in raw || 'descriptions' in raw ? raw : { rates: raw }))
+  return () => {}
+}
+
 export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void, onErr: (e: Error) => void): () => void {
   if (isFirebaseReady && db) {
     return onSnapshot(doc(db, 'users', phone),
@@ -817,7 +870,10 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
 //                        be absent on admin-added billers → emoji badge)
 //   payMethods/{slug}  { name, number, active, order }  (number = the receiving
 //                        number users send money to; '' = not set yet)
-//   banners/{id}       { text, bg, active, order }
+//   banners/{id}       { text, bg, imageUrl, active, order } — a banner
+//                      WITH an imageUrl renders as an image banner in
+//                      the Home carousel; without one it stays a text
+//                      banner on its bg colour.
 //   products/{id}      Shop-tab products: { name, price, discountPrice,
 //                        description, imageUrl, categoryId, active, order,
 //                        createdAt } — discountPrice is the absolute sale
@@ -832,7 +888,7 @@ export type OperatorItem = { slug: string; name: string; logoKey: string; active
 export type OfferItem = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; active: boolean; order: number }
 export type BillerItem = { id: number; op: string; title: string; logoKey: string; active: boolean; order: number }
 export type PayMethodItem = { slug: string; name: string; number: string; active: boolean; order: number }
-export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
+export type BannerItem = { id: number; text: string; bg: string; imageUrl: string; active: boolean; order: number }
 export type ProductItem = { id: string; name: string; price: number; discountPrice: number; description: string; imageUrl: string; categoryId: string; active: boolean; order: number; createdAt: number }
 export type ProductCategoryItem = { id: string; name: string; active: boolean; order: number; createdAt: number }
 
@@ -1127,8 +1183,8 @@ export const BUILTIN_BILLERS: BillerItem[] = [
 const PAYMETHOD_NAMES = ['Rocket Personal', 'Nagad Personal', 'Upay Personal', 'bKash Personal', 'bKash Agent', 'Nagad Agent', 'Rocket Agent', 'Bangla QR', 'Cellfin', 'bKash Manual', 'Islami Bank', 'DBBL']
 export const BUILTIN_PAYMETHODS: PayMethodItem[] = PAYMETHOD_NAMES.map((name, i) => ({ slug: slugify(name), name, number: '', active: true, order: i }))
 export const BUILTIN_BANNERS: BannerItem[] = [
-  { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', active: true, order: 0 },
-  { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', active: true, order: 1 },
+  { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', imageUrl: '', active: true, order: 0 },
+  { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', imageUrl: '', active: true, order: 1 },
 ]
 /** Shop seeds — mirrored EXACTLY from Dreams Desk's dbLayer (the staff
  *  app performs the top-up with staff rights). Two generic sample
@@ -1220,7 +1276,7 @@ export function subscribePayMethods(cb: (items: PayMethodItem[]) => void, onErr:
 }
 export function subscribeBanners(cb: (items: BannerItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<BannerItem>('banners', BUILTIN_BANNERS,
-    (id, d) => ({ id: Number(id), text: (d.text as string) ?? '', bg: (d.bg as string) ?? '#14532d', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
+    (id, d) => ({ id: Number(id), text: (d.text as string) ?? '', bg: (d.bg as string) ?? '#14532d', imageUrl: (d.imageUrl as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
 export function subscribeProducts(cb: (items: ProductItem[]) => void, onErr: (e: Error) => void): () => void {
   return subscribeCatalog<ProductItem>('products', BUILTIN_PRODUCTS,
@@ -1248,7 +1304,7 @@ export async function ensureCatalogSeed(): Promise<void> {
     { col: 'drivePacks', docs: BUILTIN_DRIVE.map(o => ({ id: String(o.id), data: { op: o.op, title: o.title, price: o.price, discount: o.discount ?? 0, validity: o.validity, category: o.category ?? '', active: o.active, order: o.order } })) },
     { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, logoKey: b.logoKey, active: b.active, order: b.order } })) },
     { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, number: p.number, active: p.active, order: p.order } })) },
-    { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },
+    { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, imageUrl: b.imageUrl, active: b.active, order: b.order } })) },
     { col: 'products', docs: BUILTIN_PRODUCTS.map(p => ({ id: p.id, data: { name: p.name, price: p.price, discountPrice: p.discountPrice, description: p.description, imageUrl: p.imageUrl, categoryId: p.categoryId, active: p.active, order: p.order, createdAt: p.createdAt } })) },
     { col: 'productCategories', docs: BUILTIN_PRODUCT_CATEGORIES.map(c => ({ id: c.id, data: { name: c.name, active: c.active, order: c.order, createdAt: c.createdAt } })) },
   ]
