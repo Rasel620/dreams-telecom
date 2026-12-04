@@ -5,7 +5,7 @@ import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
 import { BILLER_LOGOS } from './billerLogos'
-import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addCustomer, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteCustomer, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateKhata, migrateLegacyTally, normalizeCustomers, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeCustomers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateCustomer, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type KhataCustomer, type OfferItem, type OperatorItem, type PayMethodItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, BUILTIN_PRODUCT_CATEGORIES, BUILTIN_PRODUCTS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addCustomer, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteCustomer, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateKhata, migrateLegacyTally, normalizeCustomers, normalizeTallyEntries, productPrice, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeCustomers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeProductCategories, subscribeProducts, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateCustomer, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type KhataCustomer, type OfferItem, type OperatorItem, type PayMethodItem, type ProductCategoryItem, type ProductItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -275,6 +275,8 @@ export default function App(){
   const [billers, setBillers] = useState<BillerItem[]>(BUILTIN_BILLERS)
   const [payMethods, setPayMethods] = useState<PayMethodItem[]>(BUILTIN_PAYMETHODS)
   const [banners, setBanners] = useState<BannerItem[]>(BUILTIN_BANNERS)
+  const [products, setProducts] = useState<ProductItem[]>(BUILTIN_PRODUCTS)
+  const [productCategories, setProductCategories] = useState<ProductCategoryItem[]>(BUILTIN_PRODUCT_CATEGORIES)
   const [support, setSupport] = useState<SupportContacts>({ ...EMPTY_SUPPORT })
   // Home Quick Links On/Off (Dreams Desk → Manage). Starts all-ON and the
   // subscription only ever hides a link the admin explicitly turned off;
@@ -450,7 +452,11 @@ export default function App(){
     // Quick Links settings ride the config/support doc: NON-core, so a
     // failure just leaves every link visible (the all-ON default state).
     const un13 = subscribeQuickLinks(setQuickLinks, softErr('quickLinks'))
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13(); un14() }
+    // Shop catalogue (products + categories): NON-core like the rest of
+    // the catalogue — a failure leaves the built-in samples in place.
+    const un15 = subscribeProducts(keep(setProducts), softErr('products'))
+    const un16 = subscribeProductCategories(keep(setProductCategories), softErr('productCategories'))
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13(); un14(); un15(); un16() }
   },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -529,6 +535,23 @@ export default function App(){
     const isDrive = o.kind==='Drive'
     if(isDrive){ go('drive'); setDriveOp(o.op) } else { go('offers'); setRegOp(o.op) }
     openNumGate(o, isDrive ? 'Drive' : 'Regular Offer', isDrive ? 'drive' : 'main')
+  }
+
+  // ── Shop order (Shop tab): a plain held spending request of type
+  // 'Order' — kind main, so holdSourceFor() reserves from the Main
+  // balance and Dreams Desk settles/releases it exactly like a recharge.
+  // The product name is the title; qty × unit price and the delivery
+  // name/phone/address ride in the detail (no extra fields — the
+  // payload stays inside the rules' request-create whitelist).
+  const placeOrder = (p: ProductItem, qty: number, dName: string, dPhone: string, dAddress: string) => {
+    const unit = productPrice(p)
+    const total = unit * qty
+    // The request rules cap a single request at ৳100,000 — stop here
+    // with a clear message instead of a generic send failure.
+    if (total > 100000) { say('দুঃখিত — একবারে সর্বোচ্চ ৳100,000-এর অর্ডার করা যাবে'); return }
+    requirePin(`অর্ডার করুন — ${p.name} × ${qty} — ৳${total}`, () => {
+      submitRequest({ type: 'Order', title: p.name, detail: `Qty ${qty} × ৳${unit} = ৳${total} • Delivery: ${dName} • ${dPhone} • ${dAddress}`, amount: total, kind: 'main' })
+    })
   }
 
   const requirePin = (desc:string, run:()=>void)=>{
@@ -687,8 +710,11 @@ export default function App(){
     const out: NotifEntry[] = []
     for(const r of requests){
       if(r.userPhone!==phone) continue
-      if(r.status==='Success') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'success', title:`আপনার ${r.type} ৳${r.amount} সফল হয়েছে`, detail:r.detail || r.title, when:relTime(r.ts, r.date) })
-      else if(r.status==='Rejected') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'rejected', title:`আপনার ${r.type} ৳${r.amount} হয়নি`, detail:[r.detail || r.title, r.reason ? `কারণ: ${r.reason}` : ''].filter(Boolean).join(' • '), when:relTime(r.ts, r.date) })
+      // Shop orders read as "অর্ডার" in Bangla; every other type keeps
+      // its stored English type name, as before.
+      const typeBn = r.type==='Order' ? 'অর্ডার' : r.type
+      if(r.status==='Success') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'success', title:`আপনার ${typeBn} ৳${r.amount} সফল হয়েছে`, detail:r.detail || r.title, when:relTime(r.ts, r.date) })
+      else if(r.status==='Rejected') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'rejected', title:`আপনার ${typeBn} ৳${r.amount} হয়নি`, detail:[r.detail || r.title, r.reason ? `কারণ: ${r.reason}` : ''].filter(Boolean).join(' • '), when:relTime(r.ts, r.date) })
     }
     for(const n of notices){
       const ts = n.id > 1_000_000_000_000 ? n.id : 0
@@ -815,7 +841,7 @@ export default function App(){
       if(dup){ say('এই Transaction ID দিয়ে আগেই একটি request করা হয়েছে।'); return }
       requirePin(`Add balance — ${payMethodItem.name} — ৳${amt}`, async ()=>{ const ok = await submitRequestQuiet({ type:'Add Balance', title:`Add balance — ${payMethodItem.name}`, detail:`${payMethodItem.name} • From ${senderNumber} • TrxID ${trxId}`, amount:amt, kind:'main', credit:true, method:payMethodItem.name, sender:senderNumber, trxid:trxId, trxId, senderNumber, methodName:payMethodItem.name }); if(ok) done() })
     }}/>}
-    {route==='shop' && <KhataPage shop={shop} setShop={handleShopName} tally={tally} customers={customers} onAddCustomer={addCustomerH} onEditCustomer={editCustomerH} onDeleteCustomer={removeCustomerH} onAddEntry={addTally} onDeleteEntry={removeTally} onMaterialize={materializeCustomer} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
+    {route==='shop' && <ShopPage products={products} categories={productCategories} userName={userDoc?.name||''} userPhone={phone} avail={availMain(bal)} placeOrder={placeOrder} say={say}/>}
     {route==='tally' && <KhataPage shop={shop} setShop={handleShopName} tally={tally} customers={customers} onAddCustomer={addCustomerH} onEditCustomer={editCustomerH} onDeleteCustomer={removeCustomerH} onAddEntry={addTally} onDeleteEntry={removeTally} onMaterialize={materializeCustomer} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))} onRefresh={doRefresh} refreshing={refreshing}/>}
     {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')} sndOn={sndOn} onToggleSound={toggleSound}/>}
@@ -1012,7 +1038,7 @@ function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?
  *  History page. */
 function RecentHist({hist, go, onRefresh, refreshing}:{hist:Hist[]; go:(r:string)=>void; onRefresh:()=>void; refreshing:boolean}){
   const list = hist.slice(0,5)
-  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : t==='Adjustment' ? '💵' : '🕐'
+  const icon = (t:string)=> t==='Recharge' ? '📱' : t==='Drive' ? '🎁' : (t==='Regular Offer' || t==='Offer') ? '📦' : t==='Billpay' ? '🧾' : t==='Order' ? '🛍️' : t==='Add Balance' ? '💰' : t==='Transfer' ? '🔁' : t==='Adjustment' ? '💵' : '🕐'
   return <div>
     <div className="flex items-center px-4 mt-5 mb-1"><h2 className="font-bold text-lg">History</h2><button onClick={onRefresh} disabled={refreshing} aria-label="Refresh" title="Refresh" className="ml-2 w-10 h-10 rounded-full bg-gray-100 border border-gray-200 flex items-center justify-center active:scale-95 disabled:opacity-70"><span className={refreshing ? 'animate-spin inline-flex' : 'inline-flex'}><I d={P.refresh} size={20} color={G}/></span></button><button onClick={()=>go('history')} className="ml-auto text-[#2f80ed] font-bold">সব দেখুন</button></div>
     {!list.length ? <p className="px-4 py-6 text-center text-gray-400">এখনো কোনো request করা হয়নি</p> :
@@ -1506,6 +1532,185 @@ function AddBalancePay({method, back, say, goHome, submit}:{method:PayMethodItem
     }} className="w-full bg-white text-[#222] font-extrabold tracking-wide py-4 text-[16px] shadow-[0_-2px_10px_rgba(0,0,0,0.12)]">Submit Request</button>
   </div>
 }
+// ── Shop — the owner's mini e-commerce (bottom-nav Shop tab) ───────────────
+// Products + categories are an admin-managed catalogue (Dreams Desk →
+// Manage → Products); only ON products show. Buying creates a held
+// 'Order' request paid from the Main balance (App.placeOrder): the
+// admin approves (delivered → settled) or rejects (hold released) from
+// Dreams Desk, exactly like every other request. Views: grid → product
+// detail → delivery form → review → PIN (App-level gate) → success page.
+
+/** Product photo with a graceful fallback: no URL (or a URL that fails
+ *  to load) renders the clean placeholder tile instead. */
+function ProductImage({ p, className }: { p: ProductItem; className: string }) {
+  const [broken, setBroken] = useState(false)
+  if (!p.imageUrl || broken) return <div className={`${className} bg-[#e8f9ec] flex items-center justify-center`}><I d={P.pkg} size={44} color={G} /></div>
+  return <img src={p.imageUrl} alt={p.name} onError={() => setBroken(true)} className={`${className} object-cover`} />
+}
+
+/** Price line for a product: effective price bold green, with the
+ *  original price struck through when a discount price is set. */
+function ProductPriceTag({ p, big }: { p: ProductItem; big?: boolean }) {
+  const eff = productPrice(p)
+  return <span className={big ? 'text-[22px]' : ''}>
+    <b style={{ color: G }}>৳{eff}</b>
+    {eff < p.price && <s className="text-gray-400 font-normal ml-1.5" style={{ fontSize: big ? 16 : 13 }}>৳{p.price}</s>}
+  </span>
+}
+
+function ShopPage({ products, categories, userName, userPhone, avail, placeOrder, say }: {
+  products: ProductItem[]; categories: ProductCategoryItem[]; userName: string; userPhone: string; avail: number
+  placeOrder: (p: ProductItem, qty: number, dName: string, dPhone: string, dAddress: string) => void
+  say: (m: string) => void
+}) {
+  const [q, setQ] = useState('')
+  const [chip, setChip] = useState<string>('all') // 'all' | category id | '' (সাধারণ)
+  const [sel, setSel] = useState<ProductItem | null>(null)
+  const [qty, setQty] = useState(1)
+  const [view, setView] = useState<'detail' | 'form' | 'review'>('detail')
+  const [dName, setDName] = useState(userName)
+  const [dPhone, setDPhone] = useState(userPhone)
+  const [dAddress, setDAddress] = useState('')
+
+  const visible = useMemo(() => products.filter(p => p.active !== false), [products])
+  // A product's effective category: its category only while that
+  // category exists AND is on — a deleted/off category falls back to
+  // সাধারণ, so its products are never orphaned or hidden.
+  const catOf = (p: ProductItem): ProductCategoryItem | null => {
+    const c = categories.find(c => c.id === p.categoryId)
+    return c && c.active !== false ? c : null
+  }
+  const chips = useMemo(() => {
+    const out: { id: string; label: string }[] = [{ id: 'all', label: 'সব' }]
+    for (const c of categories) {
+      if (c.active === false) continue
+      if (visible.some(p => catOf(p)?.id === c.id)) out.push({ id: c.id, label: c.name })
+    }
+    if (visible.some(p => !catOf(p))) out.push({ id: '', label: 'সাধারণ' })
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categories, visible])
+  const needle = q.trim().toLowerCase()
+  const list = visible.filter(p => {
+    if (chip !== 'all') {
+      const c = catOf(p)
+      if (chip === '' ? c !== null : c?.id !== chip) return false
+    }
+    return !needle || p.name.toLowerCase().includes(needle)
+  })
+
+  const openProduct = (p: ProductItem) => { setSel(p); setQty(1); setView('detail'); window.scrollTo(0, 0) }
+  const tabCls = (on: boolean) => `px-3 py-1.5 rounded-full text-[13px] font-bold border whitespace-nowrap ${on ? 'text-white border-transparent' : 'bg-white border-gray-300 text-gray-600'}`
+
+  if (sel && view !== 'detail') {
+    const unit = productPrice(sel)
+    const total = unit * qty
+    const short = total > avail
+    return <div><Head title="অর্ডার করুন" back={() => setView('detail')} />
+      <div className="p-3 space-y-3">
+        <div className="bg-white rounded-2xl shadow-sm p-3.5 flex gap-3 items-center">
+          <ProductImage p={sel} className="w-16 h-16 rounded-xl shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="font-bold leading-snug">{sel.name}</div>
+            <div className="text-sm text-gray-500">Qty {qty} × ৳{unit}</div>
+            <div className="font-bold" style={{ color: G }}>মোট: ৳{total}</div>
+          </div>
+        </div>
+        {view === 'form' && <div className="bg-white rounded-2xl shadow-sm p-4 space-y-3">
+          <h3 className="font-bold">Delivery-র তথ্য দিন</h3>
+          <div>
+            <label className="text-[13px] font-semibold text-gray-500">নাম</label>
+            <input value={dName} onChange={e => setDName(e.target.value)} placeholder="আপনার নাম" className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 mt-1 text-[16px]" />
+          </div>
+          <div>
+            <label className="text-[13px] font-semibold text-gray-500">মোবাইল নম্বর</label>
+            <input value={dPhone} onChange={e => setDPhone(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 mt-1 text-[16px]" />
+          </div>
+          <div>
+            <label className="text-[13px] font-semibold text-gray-500">ঠিকানা</label>
+            <textarea value={dAddress} onChange={e => setDAddress(e.target.value)} placeholder="বাসা/হোল্ডিং, রোড, এলাকা, জেলা" rows={3} className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 mt-1 text-[16px]" />
+          </div>
+          <button onClick={() => {
+            if (!dName.trim()) { say('নাম দিন'); return }
+            if (!/^01\d{9}$/.test(normalizeMobile(dPhone))) { say('সঠিক 11-digit মোবাইল নম্বর দিন'); return }
+            if (!dAddress.trim()) { say('ঠিকানা দিন'); return }
+            setView('review'); window.scrollTo(0, 0)
+          }} style={{ background: G }} className="w-full text-white font-bold rounded-xl py-3">চালিয়ে যান</button>
+        </div>}
+        {view === 'review' && <div className="bg-white rounded-2xl shadow-sm p-4 space-y-2.5">
+          <h3 className="font-bold">Review করুন</h3>
+          <div className="text-[15px] space-y-1.5">
+            <div className="flex justify-between gap-3"><span className="text-gray-500">Product</span><b className="text-right">{sel.name}</b></div>
+            <div className="flex justify-between gap-3"><span className="text-gray-500">পরিমাণ</span><b>{qty} টি</b></div>
+            <div className="flex justify-between gap-3"><span className="text-gray-500">একক দাম</span><b>৳{unit}</b></div>
+            <div className="flex justify-between gap-3 border-t border-gray-100 pt-2"><span className="text-gray-500">সর্বমোট</span><b style={{ color: G }}>৳{total}</b></div>
+            <div className="flex justify-between gap-3"><span className="text-gray-500">Payment</span><b>Main balance</b></div>
+            <div className="border-t border-gray-100 pt-2">
+              <div className="text-gray-500">Delivery</div>
+              <b>{dName.trim()}</b>
+              <div>{normalizeMobile(dPhone)}</div>
+              <div className="text-gray-600">{dAddress.trim()}</div>
+            </div>
+          </div>
+          <p className="text-sm text-gray-500">আপনার Main balance (available): <b>৳{avail}</b></p>
+          {short && <p className="text-red-600 text-sm font-semibold">{INSUFFICIENT_BALANCE_MSG}</p>}
+          <button disabled={short} onClick={() => placeOrder(sel, qty, dName.trim(), normalizeMobile(dPhone), dAddress.trim())} style={{ background: G }} className="w-full text-white font-bold rounded-xl py-3 disabled:opacity-50">কিনুন / অর্ডার করুন — ৳{total}</button>
+          <button onClick={() => setView('form')} className="w-full text-gray-500 py-1">তথ্য বদলান</button>
+        </div>}
+      </div>
+    </div>
+  }
+
+  if (sel) {
+    const c = catOf(sel)
+    return <div><Head title="Product" back={() => setSel(null)} />
+      <div className="p-3 space-y-3">
+        <ProductImage p={sel} className="w-full aspect-[4/3] rounded-2xl" />
+        <div className="bg-white rounded-2xl shadow-sm p-4 space-y-2.5">
+          <div className="flex items-start gap-2">
+            <h2 className="font-bold text-lg leading-snug flex-1">{sel.name}</h2>
+            {c && <span className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full text-white shrink-0 mt-1" style={{ background: '#8f97e8' }}>{c.name}</span>}
+          </div>
+          <ProductPriceTag p={sel} big />
+          {!!sel.description && <p className="text-gray-600 text-[15px] leading-relaxed whitespace-pre-wrap">{sel.description}</p>}
+          <div className="flex items-center gap-3 pt-1">
+            <span className="text-sm font-semibold text-gray-500">পরিমাণ</span>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setQty(q2 => Math.max(1, q2 - 1))} aria-label="কমান" className="w-9 h-9 rounded-full border border-gray-300 bg-white font-bold text-lg leading-none active:scale-95">−</button>
+              <span className="w-8 text-center font-extrabold text-lg">{qty}</span>
+              <button onClick={() => setQty(q2 => Math.min(10, q2 + 1))} aria-label="বাড়ান" className="w-9 h-9 rounded-full border border-gray-300 bg-white font-bold text-lg leading-none active:scale-95">+</button>
+            </div>
+            <span className="ml-auto font-bold">মোট: <span style={{ color: G }}>৳{productPrice(sel) * qty}</span></span>
+          </div>
+          <button onClick={() => { setDName(userName); setDPhone(userPhone); setView('form'); window.scrollTo(0, 0) }} style={{ background: G }} className="w-full text-white font-bold rounded-xl py-3.5">কিনুন / অর্ডার করুন</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  return <div>
+    <div className="bg-white px-4 pt-4 pb-3 shadow-sm">
+      <h1 className="font-extrabold text-xl flex items-center gap-2"><span style={{ color: G }}>🛍️</span> Shop</h1>
+      <p className="text-sm text-gray-500 mt-0.5">আমাদের product — পছন্দের টা বেছে অর্ডার করুন</p>
+      <div className="relative mt-3">
+        <span className="absolute left-3.5 top-1/2 -translate-y-1/2"><I d={P.search} size={18} color="#9ca3af" /></span>
+        <input value={q} onChange={e => setQ(e.target.value)} placeholder="Product খুঁজুন…" className="w-full border border-gray-300 rounded-full pl-10 pr-4 py-2.5 bg-white text-[16px]" />
+      </div>
+    </div>
+    {chips.length > 1 && <div className="flex gap-1.5 px-3 pt-3 overflow-x-auto no-scrollbar">{chips.map(c => <button key={c.id || 'uncat'} onClick={() => setChip(c.id)} className={tabCls(chip === c.id)} style={chip === c.id ? { background: G } : {}}>{c.label}</button>)}</div>}
+    {!list.length && <p className="text-center text-gray-400 py-16 px-6 text-lg">{visible.length ? 'এই নামে কোনো product পাওয়া যায়নি' : 'এখনো কোনো product যোগ করা হয়নি — শীঘ্রই আসছে!'}</p>}
+    <div className="grid grid-cols-2 gap-3 p-3">
+      {list.map(p => <button key={p.id} onClick={() => openProduct(p)} className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden text-left active:scale-[0.98] transition-transform">
+        <ProductImage p={p} className="w-full aspect-square" />
+        <div className="p-3">
+          <div className="font-semibold leading-snug line-clamp-2 min-h-[2.6em]">{p.name}</div>
+          <div className="mt-1"><ProductPriceTag p={p} /></div>
+        </div>
+      </button>)}
+    </div>
+  </div>
+}
+
 // ── Khata (Tally) — customer-wise digital ledger (দিলাম/পেলাম) ─────────────
 // Modelled on the reference khata app: shop-name gate → ledger home
 // (মোট পাবো / মোট দেবো cards, search, customer list, Net Balance bar)
@@ -1821,7 +2026,7 @@ function KhataPage({ shop, setShop, tally, customers, onAddCustomer, onEditCusto
 
 function HistoryPage({hist, back, onRepeat, onRefresh, refreshing}:{hist:Hist[]; back:()=>void; onRepeat:(h:Hist)=>void; onRefresh:()=>void; refreshing:boolean}){
   const [typeF,setTypeF]=useState('All'); const [statusF,setStatusF]=useState('All')
-  const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
+  const typeChips:[string,(h:Hist)=>boolean][]=[['All',()=>true],['Recharge',h=>h.type==='Recharge'],['Drive',h=>h.type==='Drive'],['Offer',h=>h.type==='Regular Offer'||h.type==='Offer'],['Billpay',h=>h.type==='Billpay'],['Order',h=>h.type==='Order'],['Add Balance',h=>h.type==='Add Balance'],['Transfer',h=>h.type==='Transfer']]
   const statusChips=['All','Pending','Success','Rejected']
   const matchType = (typeChips.find(([l])=>l===typeF) ?? typeChips[0])[1]
   // Old localStorage entries carry no real status, so a specific status
@@ -2015,9 +2220,9 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
 }
 function Drawer({phone, close, go, setDetail, logout, notifUnread}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void; notifUnread?:number}){
   const [confirmLogout,setConfirmLogout]=useState(false)
-  const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
+  const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','tally'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
-  const tap=(label:string, r:string)=>{ if(label==='Logout'){ setConfirmLogout(true); return } if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
+  const tap=(label:string, r:string)=>{ if(label==='Logout'){ setConfirmLogout(true); return } if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='tally') go('tally','tally'); else go(r) }
   const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
   const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span>{label==='Notification' && !!notifUnread && notifUnread>0 && <span className="ml-auto bg-red-500 text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0">{notifUnread>99?'99+':notifUnread}</span>}</button>
   return <div className="fixed inset-0 z-40 flex justify-end"><div className="absolute inset-0 bg-black/50 dt-fade" onClick={close}/>

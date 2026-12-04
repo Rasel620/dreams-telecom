@@ -818,12 +818,28 @@ export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void,
 //   payMethods/{slug}  { name, number, active, order }  (number = the receiving
 //                        number users send money to; '' = not set yet)
 //   banners/{id}       { text, bg, active, order }
+//   products/{id}      Shop-tab products: { name, price, discountPrice,
+//                        description, imageUrl, categoryId, active, order,
+//                        createdAt } — discountPrice is the absolute sale
+//                        price (0 = none). Photos live in Firebase Storage;
+//                        the doc only carries the imageUrl string.
+//   productCategories/{id}
+//                        Shop categories: { name, active, order, createdAt }.
+//                        A product whose categoryId is '' or points at a
+//                        deleted/off category shows as সাধারণ.
 
 export type OperatorItem = { slug: string; name: string; logoKey: string; active: boolean; order: number }
 export type OfferItem = { id: number; op: string; title: string; price: number; discount: number; validity: string; category?: string; active: boolean; order: number }
 export type BillerItem = { id: number; op: string; title: string; logoKey: string; active: boolean; order: number }
 export type PayMethodItem = { slug: string; name: string; number: string; active: boolean; order: number }
 export type BannerItem = { id: number; text: string; bg: string; active: boolean; order: number }
+export type ProductItem = { id: string; name: string; price: number; discountPrice: number; description: string; imageUrl: string; categoryId: string; active: boolean; order: number; createdAt: number }
+export type ProductCategoryItem = { id: string; name: string; active: boolean; order: number; createdAt: number }
+
+/** What the user actually pays for a product: the discountPrice when
+ *  one is set (0 < discountPrice < price), otherwise the full price. */
+export const productPrice = (p: { price: number; discountPrice?: number }): number =>
+  (p.discountPrice ?? 0) > 0 && (p.discountPrice ?? 0) < p.price ? (p.discountPrice as number) : p.price
 
 const slugify = (s: string) => s.toLowerCase().replace(/\+/g, '-').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
@@ -1114,6 +1130,18 @@ export const BUILTIN_BANNERS: BannerItem[] = [
   { id: 2, text: 'ড্রাইভ অফার চালু হয়েছে!', bg: '#14532d', active: true, order: 0 },
   { id: 3, text: 'Recharge 24/7 — Fast & Safe', bg: '#1e3a5f', active: true, order: 1 },
 ]
+/** Shop seeds — mirrored EXACTLY from Dreams Desk's dbLayer (the staff
+ *  app performs the top-up with staff rights). Two generic sample
+ *  categories and three clearly-named sample products, no photos. */
+export const BUILTIN_PRODUCT_CATEGORIES: ProductCategoryItem[] = [
+  { id: 'gadget', name: 'Gadget', active: true, order: 0, createdAt: 1 },
+  { id: 'fashion', name: 'Fashion', active: true, order: 1, createdAt: 2 },
+]
+export const BUILTIN_PRODUCTS: ProductItem[] = [
+  { id: '1', name: 'Sample Product 1', price: 500, discountPrice: 399, description: 'এটি একটি sample product — Dreams Desk → Manage → Products থেকে নিজের product যোগ করুন।', imageUrl: '', categoryId: 'gadget', active: true, order: 0, createdAt: 1 },
+  { id: '2', name: 'Sample Product 2', price: 850, discountPrice: 0, description: 'এটি একটি sample product — edit করে নিজের product বসান, অথবা delete করে দিন।', imageUrl: '', categoryId: 'fashion', active: true, order: 1, createdAt: 2 },
+  { id: '3', name: 'Sample Product 3', price: 250, discountPrice: 0, description: 'এটি একটি sample product — ছবি, দাম আর বিবরণ বদলে নিজের মতো করে নিন।', imageUrl: '', categoryId: '', active: true, order: 2, createdAt: 3 },
+]
 
 /** The fixed offer-category set, in tab display order. */
 export const OFFER_CATEGORIES = ['Internet', 'Minutes', 'Bundles', 'Call Rate', 'Combo'] as const
@@ -1194,6 +1222,14 @@ export function subscribeBanners(cb: (items: BannerItem[]) => void, onErr: (e: E
   return subscribeCatalog<BannerItem>('banners', BUILTIN_BANNERS,
     (id, d) => ({ id: Number(id), text: (d.text as string) ?? '', bg: (d.bg as string) ?? '#14532d', active: d.active !== false, order: (d.order as number) ?? 0 }), cb, onErr)
 }
+export function subscribeProducts(cb: (items: ProductItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<ProductItem>('products', BUILTIN_PRODUCTS,
+    (id, d) => ({ id, name: (d.name as string) ?? '', price: (d.price as number) ?? 0, discountPrice: (d.discountPrice as number) ?? 0, description: (d.description as string) ?? '', imageUrl: (d.imageUrl as string) ?? '', categoryId: (d.categoryId as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0, createdAt: (d.createdAt as number) ?? 0 }), cb, onErr)
+}
+export function subscribeProductCategories(cb: (items: ProductCategoryItem[]) => void, onErr: (e: Error) => void): () => void {
+  return subscribeCatalog<ProductCategoryItem>('productCategories', BUILTIN_PRODUCT_CATEGORIES,
+    (id, d) => ({ id, name: (d.name as string) ?? '', active: d.active !== false, order: (d.order as number) ?? 0, createdAt: (d.createdAt as number) ?? 0 }), cb, onErr)
+}
 
 /** Firestore mode only: idempotent catalogue TOP-UP. Any built-in item
  *  whose id is not yet present in its collection is added; documents that
@@ -1213,6 +1249,8 @@ export async function ensureCatalogSeed(): Promise<void> {
     { col: 'billers', docs: BUILTIN_BILLERS.map(b => ({ id: String(b.id), data: { op: b.op, title: b.title, logoKey: b.logoKey, active: b.active, order: b.order } })) },
     { col: 'payMethods', docs: BUILTIN_PAYMETHODS.map(p => ({ id: p.slug, data: { name: p.name, number: p.number, active: p.active, order: p.order } })) },
     { col: 'banners', docs: BUILTIN_BANNERS.map(b => ({ id: String(b.id), data: { text: b.text, bg: b.bg, active: b.active, order: b.order } })) },
+    { col: 'products', docs: BUILTIN_PRODUCTS.map(p => ({ id: p.id, data: { name: p.name, price: p.price, discountPrice: p.discountPrice, description: p.description, imageUrl: p.imageUrl, categoryId: p.categoryId, active: p.active, order: p.order, createdAt: p.createdAt } })) },
+    { col: 'productCategories', docs: BUILTIN_PRODUCT_CATEGORIES.map(c => ({ id: c.id, data: { name: c.name, active: c.active, order: c.order, createdAt: c.createdAt } })) },
   ]
   for (const job of jobs) {
     try {
