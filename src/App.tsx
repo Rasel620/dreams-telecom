@@ -1033,19 +1033,35 @@ function webLink(raw:string): string {
   if(!v) return ''
   return /^https?:\/\//i.test(v) ? v : `https://${v}`
 }
+/** Official brand glyphs (simple-icons style, fill paths) in their real
+ *  brand colours for the Helpline channels; Call and Chat have no brand,
+ *  so they use the app's clean stroke icons in brand green. */
+const BRAND_PATHS: Record<string,{d:string; fill:string}> = {
+  whatsapp:{ fill:'#25D366', d:'M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z' },
+  telegram:{ fill:'#229ED9', d:'M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z' },
+  facebook:{ fill:'#1877F2', d:'M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z' },
+  youtube:{ fill:'#FF0000', d:'M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z' },
+}
+function BrandLogo({kind, size=30}:{kind:string; size?:number}){
+  if(kind==='call') return <I d={P.phone} size={size-4} color={G}/>
+  if(kind==='chat') return <I d={P.headset} size={size-4} color={G}/>
+  const b = BRAND_PATHS[kind]
+  if(!b) return <I d={P.headset} size={size-4} color={G}/>
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill={b.fill} aria-hidden="true"><path d={b.d}/></svg>
+}
 function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportContacts; loggedIn:boolean}){
   const wa = waLink(support.whatsapp)
   const tg = tgLink(support.telegram)
   const callHref = support.call.trim() ? `tel:${support.call.trim()}` : ''
   // Chat goes to the richest staffed channel available: WhatsApp first,
   // then Telegram, then a plain phone call.
-  const rows: {label:string; icon:string; href:string; color?:string}[] = [
-    { label:'Call Support', icon:'📞', href: callHref },
-    { label:'Whatsapp', icon:'💬', href: wa },
-    { label:'Telegram', icon:'✈', href: tg },
-    { label:'Facebook', icon:'f', href: webLink(support.facebook), color:'#1877f2' },
-    { label:'Youtube', icon:'▶', href: webLink(support.youtube), color:'#ff0000' },
-    { label:'Chat', icon:'🎧', href: wa || tg || callHref },
+  const rows: {label:string; logo:string; href:string}[] = [
+    { label:'Call Support', logo:'call', href: callHref },
+    { label:'Whatsapp', logo:'whatsapp', href: wa },
+    { label:'Telegram', logo:'telegram', href: tg },
+    { label:'Facebook', logo:'facebook', href: webLink(support.facebook) },
+    { label:'Youtube', logo:'youtube', href: webLink(support.youtube) },
+    { label:'Chat', logo:'chat', href: wa || tg || callHref },
   ]
   return <div className="bg-[#f1f2f4] min-h-[100dvh] -mb-[76px]"><div className="p-4"><h1 className="text-2xl font-extrabold mb-4" style={{color:G}}>Helpline</h1>
     {!loggedIn
@@ -1054,8 +1070,8 @@ function HelplinePage({back, support, loggedIn}:{back:()=>void; support:SupportC
           <p className="text-sm text-gray-500 leading-relaxed">সাপোর্টের সাথে যোগাযোগ করতে আগে Login করুন। Login-এর পর এই Helpline থেকেই Call, WhatsApp, Telegram — সব মাধ্যমে আমাদের সাথে কথা বলতে পারবেন।</p>
         </div>
       : <div className="space-y-3">{rows.map(r=> r.href
-          ? <a key={r.label} href={r.href} {...(r.href.startsWith('tel:') ? {} : { target:'_blank', rel:'noreferrer' })} className="group cursor-pointer w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><CircleBadge size={52}><span className="text-[22px] leading-none font-bold" style={r.color?{color:r.color}:{}}>{r.icon}</span></CircleBadge><span className="text-[19px]">{r.label}</span></a>
-          : <div key={r.label} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 text-left opacity-55"><span className="w-[52px] h-[52px] rounded-full bg-gray-300 flex items-center justify-center text-white text-xl font-bold shrink-0">{r.icon}</span><span className="text-[19px] text-gray-500">{r.label}</span><span className="ml-auto text-sm font-semibold text-gray-400 shrink-0">শীঘ্রই আসছে</span></div>)}</div>}
+          ? <a key={r.label} href={r.href} {...(r.href.startsWith('tel:') ? {} : { target:'_blank', rel:'noreferrer' })} className="group cursor-pointer w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 shadow-sm text-left"><CircleBadge size={52}><BrandLogo kind={r.logo} size={30}/></CircleBadge><span className="text-[19px]">{r.label}</span></a>
+          : <div key={r.label} className="w-full bg-white rounded-full flex items-center gap-4 py-2 pl-2 pr-4 text-left shadow-sm"><span className="w-[52px] h-[52px] rounded-full bg-white border border-gray-200 shadow-sm flex items-center justify-center shrink-0"><span style={{opacity:.45}} className="flex"><BrandLogo kind={r.logo} size={30}/></span></span><span className="text-[19px] text-gray-500">{r.label}</span><span className="ml-auto text-sm font-semibold text-gray-400 shrink-0">শীঘ্রই আসছে</span></div>)}</div>}
     <button onClick={back} className="mt-6 text-gray-500 underline">Back</button></div></div>
 }
 function SearchPage({query, setQuery, hist, buyOffer, back, offers: allOffers}:{query:string; setQuery:(s:string)=>void; hist:Hist[]; buyOffer:(o:Offer)=>void; back:()=>void; offers:Offer[]}){
