@@ -97,6 +97,9 @@ const P = {
   x:'M18 6 6 18 M6 6l12 12',
   plus:'M12 5v14 M5 12h14',
   clock:'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2',
+  hash:'M4 9h16 M4 15h16 M10 3 8 21 M16 3l-2 18',
+  calendar:'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 10h18 M16 2v4 M8 2v4',
+  zap:'M13 2 3 14h7l-1 8 10-12h-7l1-8z',
 }
 function Logo({size=64}:{size?:number}){ return <div style={{width:size,height:size,borderRadius:'50%',background:'#fff',border:'3px solid #7dd3fc',flexShrink:0,overflow:'hidden'}}><img src={APP_LOGO} alt="DreamsTelecom" style={{width:'100%',height:'100%',objectFit:'cover',display:'block'}}/></div> }
 /** One lifted + green-ring look for every pointer state of a circular
@@ -547,7 +550,7 @@ export default function App(){
     {route==='drive' && (driveOp===null
       ? <OfferChooser title="Drive" operators={operators} items={driveOffers} back={()=>go('home','home')} pick={(name)=>setDriveOp(name)}/>
       : <OperatorOfferList key={'drive-'+driveOp} title="Drive" op={driveOp} operators={operators} offers={driveOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===driveOp.trim().toLowerCase()).map(o=>toOffer(o,'Drive'))} back={()=>setDriveOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Drive','drive')} useDrive/>)}
-    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} pay={(t,amt,acc,extra)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>{
+    {route==='billpay' && <Billpay billers={billers.filter(b=>b.active!==false)} back={()=>go('recharge','recharge')} bal={bal} phone={phone} pay={(t,amt,acc,extra)=>requirePin(`Pay ${t} — ৳${amt}`, ()=>{
       const parts = [`Account ${acc}`, `৳${amt}`]
       if(extra.month) parts.push(`Bill month: ${fmtMonth(extra.month)}`)
       if(extra.meterType) parts.push(`Meter: ${extra.meterType}`)
@@ -955,18 +958,112 @@ function OperatorOfferList({title, op, operators, offers, back, bal, buy, useDri
       </div>}
     </div>})}</div></div>
 }
-function Billpay({back, bal, pay, say, billers}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string,extra:{month:string;meterType:string;smsNumber:string})=>void; say:(m:string)=>void; billers:BillerItem[]}){
-  const [sel,setSel]=useState(''); const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
-  const [month,setMonth]=useState(''); const [meter,setMeter]=useState(''); const [sms,setSms]=useState('')
-  if(sel) return <div><Head title={sel} back={()=>setSel('')}/><div className="m-3 bg-white rounded-2xl shadow p-5 space-y-3">
-    <p className="text-sm text-gray-500">Main balance: ৳{availMain(bal)}</p>
-    <input value={acc} onChange={e=>setAcc(e.target.value)} placeholder="Account / meter number" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Bill month</span><input value={month} onChange={e=>setMonth(e.target.value)} type="month" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3"/></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">Meter type (যদি প্রযোজ্য হয়)</span><select value={meter} onChange={e=>setMeter(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3 bg-white"><option value="">Meter type — যদি প্রযোজ্য হয়</option><option value="Prepaid">Prepaid</option><option value="Postpaid">Postpaid</option></select></label>
-    <input value={amt} onChange={e=>setAmt(e.target.value)} placeholder="Amount (৳)" inputMode="numeric" className="w-full border border-gray-300 rounded-xl px-4 py-3"/>
-    <div><label className="text-sm font-semibold text-gray-600">যে নম্বরে confirmation SMS যাবে</label><div className="flex gap-2 mt-1 items-center"><input value={sms} onChange={e=>setSms(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={setSms} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div></div>
-    <button onClick={()=>{ if(!acc){say('Enter account number'); return} if(!amt||+amt<=0){say('Enter amount'); return} let smsNumber=''; if(sms.trim()){ const v = validateTargetNumber(sms); if(!v.ok){ say('Confirmation SMS নম্বরটি সঠিক নয় — ' + v.error); return } smsNumber = v.number } pay(sel,+amt,acc,{ month, meterType: meter, smsNumber })}} style={{background:G}} className="w-full text-white font-bold rounded-xl py-3.5">Send Request</button></div></div>
-  return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=>{ const hay=(b.op+' '+b.title).toLowerCase(); const icon=/electric|palli|desco|dpdc|nesco|bijli/.test(hay)?'⚡':/gas|titas/.test(hay)?'🔥':/water|wasa|pani/.test(hay)?'💧':/internet|broadband|wifi/.test(hay)?'🌐':'🧾'; return <button key={b.id} onClick={()=>setSel(b.title)} className="group cursor-pointer w-full bg-white rounded-2xl shadow-sm border p-4 text-left flex items-center gap-3"><CircleBadge size={48}><span className="text-[22px] leading-none">{icon}</span></CircleBadge><span className="min-w-0"><span className="block font-bold">{b.title}</span><span className="block text-sm text-gray-500">{b.op} • Pay from main balance</span></span></button> })}</div></div>
+/** Category emoji for a biller, matched from its op/title (electricity,
+ *  gas, water, internet, fallback bill) — shared by the biller chooser
+ *  rows and the form's header card. */
+function billerIconOf(b: BillerItem): string {
+  const hay = (b.op + ' ' + b.title).toLowerCase()
+  return /electric|palli|desco|dpdc|nesco|bijli/.test(hay) ? '⚡' : /gas|titas/.test(hay) ? '🔥' : /water|wasa|pani/.test(hay) ? '💧' : /internet|broadband|wifi/.test(hay) ? '🌐' : '🧾'
+}
+/** Guided bill-pay flow, modelled on how bKash/Nagad present bill
+ *  payment: pick a biller (chooser), then ধাপ ১ — one clean form card
+ *  (account/meter with the last-used number remembered per biller,
+ *  bill month, Prepaid/Postpaid pills, amount, SMS number prefilled
+ *  with the user's own mobile) behind a sticky "পরিশোধ: ৳X / Next"
+ *  bar — then ধাপ ২ — a receipt-style review; Confirm opens the
+ *  existing PIN modal and the request submits exactly as before
+ *  (same fields, same detail text, same hold). */
+function Billpay({back, bal, pay, say, billers, phone}:{back:()=>void; bal:Bal; pay:(t:string,amt:number,acc:string,extra:{month:string;meterType:string;smsNumber:string})=>void; say:(m:string)=>void; billers:BillerItem[]; phone:string}){
+  const [sel,setSel]=useState<BillerItem|null>(null); const [step,setStep]=useState(1)
+  const [amt,setAmt]=useState(''); const [acc,setAcc]=useState('')
+  const [month,setMonth]=useState(''); const [meter,setMeter]=useState(''); const [sms,setSms]=useState(phone)
+  const [touched,setTouched]=useState<{acc?:boolean; amt?:boolean}>({})
+  // Last account/meter number this user paid each biller with, kept in
+  // localStorage keyed by user phone + biller id, so coming back to the
+  // same biller prefills it (and offers it as an "আগের নম্বর" chip).
+  const lastAccKey = (b: BillerItem) => `${phone}:${b.id}`
+  const lastAccFor = (b: BillerItem): string => load<Record<string,string>>('dt_bill_last_acc', {})[lastAccKey(b)] ?? ''
+  const rememberAcc = (b: BillerItem, value: string) => { const all = load<Record<string,string>>('dt_bill_last_acc', {}); all[lastAccKey(b)] = value; save('dt_bill_last_acc', all) }
+  const pick = (b: BillerItem) => { setSel(b); setStep(1); setTouched({}); setAcc(lastAccFor(b)) }
+  if(!sel) return <div><Head title="Billpay" back={back}/><div className="p-3 space-y-2.5">{billers.map(b=> <button key={b.id} onClick={()=>pick(b)} className="group cursor-pointer w-full bg-white rounded-2xl shadow-sm border p-4 text-left flex items-center gap-3"><CircleBadge size={48}><span className="text-[22px] leading-none">{billerIconOf(b)}</span></CircleBadge><span className="min-w-0"><span className="block font-bold">{b.title}</span><span className="block text-sm text-gray-500">{b.op} • Pay from main balance</span></span></button>)}</div></div>
+  const lastAcc = lastAccFor(sel)
+  const smsTrim = sms.trim()
+  const smsCheck = smsTrim ? validateTargetNumber(smsTrim) : null
+  const smsError = smsCheck && !smsCheck.ok ? smsCheck.error : ''
+  const accInvalid = acc.trim() === ''
+  const amtInvalid = amt.trim() === '' || !Number.isFinite(+amt) || +amt <= 0
+  const formOk = !accInvalid && !amtInvalid && !smsError
+  const confirm = () => {
+    let smsNumber = ''
+    if(smsTrim){ const v = validateTargetNumber(smsTrim); if(!v.ok){ say('Confirmation SMS নম্বরটি সঠিক নয় — ' + v.error); setStep(1); return } smsNumber = v.number }
+    rememberAcc(sel, acc.trim())
+    pay(sel.title, +amt, acc, { month, meterType: meter, smsNumber })
+  }
+  const reviewRows: [string, string][] = [
+    ['Biller', sel.title],
+    ['Account / Meter', acc],
+    ['বিলের মাস', month ? fmtMonth(month) : '—'],
+    ['Meter type', meter || '—'],
+    ['SMS নম্বর', smsTrim ? (smsCheck && smsCheck.ok ? smsCheck.number : smsTrim) : '—'],
+  ]
+  return <div className="pb-28"><Head title="Billpay" back={step===2 ? ()=>setStep(1) : ()=>setSel(null)}/>
+    <div className="mx-3 mt-3 bg-white rounded-2xl shadow-sm border border-gray-100 p-4 flex items-center gap-3">
+      <CircleBadge size={52}><span className="text-[24px] leading-none">{billerIconOf(sel)}</span></CircleBadge>
+      <div className="min-w-0">
+        <div className="font-bold leading-tight truncate">{sel.title}</div>
+        <div className="text-sm text-gray-500">{sel.op} • Main balance: ৳{availMain(bal)}</div>
+        <div className="text-[13px] font-bold mt-0.5" style={{color:G}}>{step===1 ? 'ধাপ ১ / ২ — বিলের তথ্য' : 'ধাপ ২ / ২ — ঠিক আছে কিনা দেখে নিন'}</div>
+      </div>
+    </div>
+    {step===1 && <div className="m-3 bg-white rounded-2xl shadow p-5 space-y-4">
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.hash} size={16}/> Account / Meter নম্বর</label>
+        <input value={acc} onChange={e=>setAcc(e.target.value)} onBlur={()=>setTouched(t=>({...t, acc:true}))} placeholder="Account / meter number" className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/>
+        {!!lastAcc && lastAcc!==acc && <button type="button" onClick={()=>setAcc(lastAcc)} className="mt-2 inline-flex items-center gap-1.5 border rounded-full pl-2.5 pr-3 py-1.5 text-sm font-semibold active:scale-95" style={{borderColor:G, color:G}}><I d={P.clock} size={14}/> আগের নম্বর: {lastAcc}</button>}
+        {touched.acc && accInvalid
+          ? <p className="text-red-600 text-[13px] font-semibold mt-1.5">Account / meter নম্বরটি দিন</p>
+          : <p className="text-[13px] text-gray-400 mt-1.5">আপনার বিলের কাগজে থাকা নম্বরটি দিন</p>}
+      </div>
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.calendar} size={16}/> বিলের মাস</label>
+        <input value={month} onChange={e=>setMonth(e.target.value)} type="month" className="mt-1.5 w-full border border-gray-300 rounded-xl px-4 py-3 bg-white"/>
+      </div>
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.zap} size={16}/> Meter type <span className="text-gray-400 font-normal">(যদি প্রযোজ্য হয়)</span></label>
+        <div className="flex gap-2 mt-1.5">{['Prepaid','Postpaid'].map(mt=> <button key={mt} type="button" onClick={()=>setMeter(meter===mt?'':mt)} className="flex-1 font-bold rounded-full py-2.5 border-2 border-gray-300 text-gray-600 bg-white active:scale-95 transition" style={meter===mt ? {background:G, borderColor:G, color:'#fff'} : {}}>{mt}</button>)}</div>
+      </div>
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.wallet} size={16}/> Amount</label>
+        <div className="relative mt-1.5">
+          <span className="absolute left-4 top-1/2 -translate-y-1/2 font-extrabold text-gray-500 text-lg">৳</span>
+          <input value={amt} onChange={e=>setAmt(e.target.value)} onBlur={()=>setTouched(t=>({...t, amt:true}))} placeholder="0" inputMode="numeric" className="w-full border border-gray-300 rounded-xl pl-9 pr-4 py-3 text-lg font-bold"/>
+        </div>
+        {touched.amt && amtInvalid
+          ? <p className="text-red-600 text-[13px] font-semibold mt-1.5">সঠিক পরিমাণ দিন</p>
+          : <p className="text-[13px] text-gray-400 mt-1.5">বিলের পরিমাণ হুবহু দিন</p>}
+      </div>
+      <div>
+        <label className="flex items-center gap-1.5 text-sm font-semibold text-gray-700"><I d={P.message} size={16}/> SMS যাবে এমন নম্বর</label>
+        <div className="flex gap-2 mt-1.5 items-center"><input value={sms} onChange={e=>setSms(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-xl px-4 py-3 text-[16px]"/><ContactButton apply={setSms} unavailable={()=>say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।')}/></div>
+        {!!smsError && <p className="text-red-600 text-[13px] font-semibold mt-1.5">নম্বরটি সঠিক নয় — {smsError}</p>}
+      </div>
+    </div>}
+    {step===2 && <div className="m-3 bg-white rounded-2xl shadow p-5">
+      <div className="flex items-center gap-2 pb-1"><I d={P.check} size={20}/><h2 className="font-bold text-lg">ঠিক আছে কিনা দেখে নিন</h2></div>
+      {reviewRows.map(([k,v])=> <div key={k} className="flex justify-between gap-3 py-2.5 border-b border-dashed border-gray-200"><span className="text-sm text-gray-500 shrink-0">{k}</span><span className="font-bold text-right break-all">{v}</span></div>)}
+      <div className="flex justify-between items-center pt-4"><span className="font-bold text-gray-700">মোট পরিশোধ</span><span className="text-2xl font-extrabold" style={{color:G}}>৳{+amt || 0}</span></div>
+      <p className="text-[13px] text-gray-400 mt-2">Confirm করলেই আপনার PIN চাইবে — তারপর request টি পাঠানো হবে।</p>
+    </div>}
+    <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-40 bg-white border-t border-gray-200 shadow-[0_-4px_16px_rgba(0,0,0,0.07)] px-4 flex items-center gap-3" style={{paddingTop:12, paddingBottom:'max(12px, env(safe-area-inset-bottom))'}}>
+      {step===1 ? <>
+        <div className="flex-1 min-w-0"><div className="text-[12px] text-gray-400 font-semibold leading-tight">পরিশোধ</div><div className="font-extrabold text-lg leading-tight">৳{amt.trim() && Number.isFinite(+amt) ? +amt : 0}</div></div>
+        <button onClick={()=>setStep(2)} disabled={!formOk} style={{background:G}} className="text-white font-bold rounded-full px-8 py-3 disabled:opacity-50 active:scale-95">Next</button>
+      </> : <>
+        <button onClick={()=>setStep(1)} className="flex-1 font-bold text-gray-600 border-2 border-gray-300 rounded-full py-3 active:scale-95">পেছনে গিয়ে ঠিক করুন</button>
+        <button onClick={confirm} style={{background:G}} className="flex-1 text-white font-bold rounded-full py-3 active:scale-95">Confirm করুন</button>
+      </>}
+    </div>
+  </div>
 }
 function AddBalance({back, pick, methods}:{back:()=>void; pick:(m:PayMethodItem)=>void; methods:PayMethodItem[]}){
   return <div className="bg-[#7c3aed] min-h-[100dvh] -mb-[76px] pb-6"><div className="flex flex-col items-center pt-6"><Logo size={92}/></div>
