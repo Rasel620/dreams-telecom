@@ -590,6 +590,44 @@ export function subscribeSupport(cb: (s: SupportContacts) => void, onErr: (e: Er
   return () => {}
 }
 
+// ── Home Quick Links (admin On/Off) ─────────────────────────────────────────
+// The five Home quick-link tiles, in fixed order. Dreams Desk → Manage
+// turns each one On/Off; the settings live as a `quickLinks` map field on
+// the SAME config/support doc as the Helpline contacts — the existing
+// rules for that doc (any signed-in user reads, admin writes) already
+// cover it, so no rules change is needed. The staff writers always use
+// merge writes, so the contacts and these settings never clobber each
+// other. DEFAULT IS ON: a link is hidden only when its stored value is
+// explicitly false — a missing doc/field/key (the admin has never opened
+// Manage) leaves every link visible.
+export type QuickLinkId = 'recharge' | 'offer' | 'drive' | 'billpay' | 'history'
+export type QuickLinksState = Record<QuickLinkId, boolean>
+export const QUICK_LINK_DEFS: { id: QuickLinkId; label: string }[] = [
+  { id: 'recharge', label: 'Recharge' },
+  { id: 'offer', label: 'Regular Offer' },
+  { id: 'drive', label: 'Drive' },
+  { id: 'billpay', label: 'Billpay' },
+  { id: 'history', label: 'History' },
+]
+export const ALL_QUICK_LINKS_ON: QuickLinksState = { recharge: true, offer: true, drive: true, billpay: true, history: true }
+
+function toQuickLinks(data: Record<string, unknown> | undefined): QuickLinksState {
+  const raw = (data?.quickLinks ?? {}) as Record<string, unknown>
+  const out = { ...ALL_QUICK_LINKS_ON }
+  for (const d of QUICK_LINK_DEFS) if (raw[d.id] === false) out[d.id] = false
+  return out
+}
+
+export function subscribeQuickLinks(cb: (s: QuickLinksState) => void, onErr: (e: Error) => void): () => void {
+  if (isFirebaseReady && db) {
+    return onSnapshot(doc(db, 'config', 'support'),
+      snap => cb(snap.exists() ? toQuickLinks(snap.data() as Record<string, unknown>) : { ...ALL_QUICK_LINKS_ON }),
+      err => onErr(err))
+  }
+  cb(toQuickLinks(load<Record<string, unknown>>('dt_support', {})))
+  return () => {}
+}
+
 export function subscribeUserDoc(phone: string, cb: (u: UserDoc | null) => void, onErr: (e: Error) => void): () => void {
   if (isFirebaseReady && db) {
     return onSnapshot(doc(db, 'users', phone),

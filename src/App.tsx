@@ -4,7 +4,7 @@ import { APP_LOGO } from './appLogo'
 import { playNotifChime, setSoundOn, soundOn } from './sound'
 
 import { OPERATOR_LOGOS } from './operatorLogos'
-import { BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
+import { ALL_QUICK_LINKS_ON, BUILTIN_BANNERS, BUILTIN_BILLERS, BUILTIN_DRIVE, BUILTIN_OFFERS, BUILTIN_OPERATORS, BUILTIN_PAYMETHODS, EMPTY_SUPPORT, OFFER_CATEGORIES, QUICK_LINK_DEFS, addTallyEntry, createComplaint, createHeldRequest, createRequest, deleteTallyEntry, effectiveCategory, ensureCatalogSeed, ensureUserProfile, holdSourceFor, INSUFFICIENT_BALANCE_MSG, getDeviceId, getUserDoc, isDeviceTrusted, migrateLegacyTally, normalizeTallyEntries, registerUser as dbRegisterUser, setBalance, setPin as dbSetPin, setShopName as dbSetShopName, signInUser, signOutUser, signUpUser, subscribeAdjustmentsFor, subscribeBanners, subscribeBillers, subscribeDrivePacks, subscribeNotices, subscribeOffers, subscribeOperators, subscribePayMethods, subscribeQuickLinks, subscribeRequestsFor, subscribeSupport, subscribeTally, subscribeUserDoc, trustDevice, updateTallyEntry, verifyPin, type Adj, type BannerItem, type BillerItem, type OfferItem, type OperatorItem, type PayMethodItem, type QuickLinkId, type QuickLinksState, type SupportContacts, type TallyEntry, type UserDoc } from './dbLayer'
 import { detectOperatorLabel, normalizeMobile, validateTargetNumber } from './operatorPrefixes'
 import { onAuthStateChanged } from 'firebase/auth'
 import { auth } from './firebase'
@@ -254,6 +254,10 @@ export default function App(){
   const [payMethods, setPayMethods] = useState<PayMethodItem[]>(BUILTIN_PAYMETHODS)
   const [banners, setBanners] = useState<BannerItem[]>(BUILTIN_BANNERS)
   const [support, setSupport] = useState<SupportContacts>({ ...EMPTY_SUPPORT })
+  // Home Quick Links On/Off (Dreams Desk → Manage). Starts all-ON and the
+  // subscription only ever hides a link the admin explicitly turned off;
+  // a failed feed leaves the last state (all visible) — see softErr.
+  const [quickLinks, setQuickLinks] = useState<QuickLinksState>({ ...ALL_QUICK_LINKS_ON })
   const [dbError, setDbError] = useState('')
   // U1 isolation: the DB banner is a WARNING driven only by the two core
   // feeds — the user's own requests and their own user doc. coreFeedFailures
@@ -411,7 +415,10 @@ export default function App(){
     // (e.g. rules not yet republished) degrades only this feed via softErr
     // and can never block or banner anything else (U1 isolation pattern).
     const un12 = subscribeAdjustmentsFor(phone, (list)=>{ feedAdjReady.current = true; setAdjustments(list) }, (e)=>{ feedAdjReady.current = true; softErr('adjustments')(e) })
-    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12() }
+    // Quick Links settings ride the config/support doc: NON-core, so a
+    // failure just leaves every link visible (the all-ON default state).
+    const un13 = subscribeQuickLinks(setQuickLinks, softErr('quickLinks'))
+    return ()=>{ un1(); un2(); un4(); un5(); un6(); un7(); un8(); un9(); un10(); un11(); un12(); un13() }
   },[stage, phone, refreshKey])
   useEffect(()=>{
     if(stage!=='app' || !session) return
@@ -717,7 +724,7 @@ export default function App(){
         <button onClick={()=>setContactPick(null)} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
     {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout} notifUnread={notifUnread}/>}
-    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices} onRefresh={doRefresh} refreshing={refreshing}/>}
+    {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices} onRefresh={doRefresh} refreshing={refreshing} quickLinks={quickLinks}/>}
     {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)} operators={operators.filter(o=>o.active!==false)}/>}
     {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} pastReqs={requests} operators={operators} back={()=>go('home','home')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • Operator: ${op} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
     {route==='offers' && (regOp===null
@@ -905,6 +912,21 @@ function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
   const gap = n===5 ? 'gap-1.5' : 'gap-2'
   return <div className={`grid ${cols} ${gap} px-3`}>{items.map(t=><button key={t} onClick={()=>go(map[t]||'detail')} className={`group cursor-pointer bg-white border border-gray-200 rounded-xl ${n===2?'py-4':'py-3'} flex flex-col items-center gap-1.5 shadow-sm min-w-0`}><CircleBadge size={badge}><span className={`${emoji} leading-none`}>{t==='Recharge'?'📱':t==='Drive'?'🎁':t==='Billpay'?'🧾':t==='Regular offer'?'📦':t==='History'?'🕐':t==='Add user'?'👤':'👥'}</span></CircleBadge><span className={`${label} text-[#1e3a5f] font-medium text-center leading-tight`}>{t}</span></button>)}</div>
 }
+/** Home Quick Links row: the five fixed destinations filtered by the
+ *  admin's On/Off settings (Dreams Desk → Manage). Tiles keep their
+ *  standard size in ONE row — with up to four visible the row is exactly
+ *  the old 4-across layout; with all five on, each tile narrows a touch
+ *  so the fifth one peeks in from the right edge and the row swipes
+ *  sideways to reveal it. */
+const QL_TILE_LABEL: Record<QuickLinkId, string> = { recharge: 'Recharge', offer: 'Regular offer', drive: 'Drive', billpay: 'Billpay', history: 'History' }
+function HomeQuickTiles({links, go}:{links:QuickLinksState; go:(r:string)=>void}){
+  const items = QUICK_LINK_DEFS.filter(d=>links[d.id]).map(d=>QL_TILE_LABEL[d.id])
+  if(!items.length) return null
+  const route: Record<string,string> = { Recharge:'topup', 'Regular offer':'offers', Drive:'drive', Billpay:'billpay', History:'history' }
+  const icon: Record<string,string> = { Recharge:'📱', Drive:'🎁', Billpay:'🧾', 'Regular offer':'📦', History:'🕐' }
+  const scroll = items.length > 4
+  return <div className={`flex gap-2 px-3 ${scroll ? 'overflow-x-auto no-scrollbar' : ''}`}>{items.map(t=><button key={t} onClick={()=>go(route[t]||'detail')} className={`group cursor-pointer bg-white border border-gray-200 rounded-xl py-3 flex flex-col items-center gap-1.5 shadow-sm shrink-0 ${scroll ? 'w-[calc((100%-1.5rem)/4-0.625rem)]' : 'w-[calc((100%-1.5rem)/4)]'}`}><CircleBadge size={44}><span className="text-xl leading-none">{icon[t]}</span></CircleBadge><span className="text-xs text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
+}
 function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
   if(!list.length) return <p className="text-center text-gray-400 py-10 text-lg">কিছু নেই</p>
@@ -951,13 +973,14 @@ function NoticeTicker({notices}:{notices:NoticeT[]}){
   if(!latest) return null
   return <div className="mx-3 mt-2 bg-amber-50 border border-amber-200 rounded-full overflow-hidden py-1.5"><div className="dt-marquee whitespace-nowrap inline-block"><span className="text-[13px] font-semibold text-amber-800">📢 {latest.title}{latest.text?` — ${latest.text}`:''}</span></div></div>
 }
-function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer, banners, notices, onRefresh, refreshing}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void; banners:BannerItem[]; notices:NoticeT[]; onRefresh:()=>void; refreshing:boolean}){
+function Home({phone, bal, showMain, setShowMain, showDrive, setShowDrive, hist, go, openDrawer, banners, notices, onRefresh, refreshing, quickLinks}:{phone:string; bal:Bal; showMain:boolean; setShowMain:(b:boolean)=>void; showDrive:boolean; setShowDrive:(b:boolean)=>void; hist:Hist[]; go:(r:string,t?:string)=>void; openDrawer:()=>void; banners:BannerItem[]; notices:NoticeT[]; onRefresh:()=>void; refreshing:boolean; quickLinks:QuickLinksState}){
+  const anyQuick = QUICK_LINK_DEFS.some(d=>quickLinks[d.id])
   return <div><TopBar phone={phone} go={go} openDrawer={openDrawer}/>
     <NoticeTicker notices={notices}/>
     <BannerCarousel items={banners}/>
     <BalanceCards bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} go={go}/>
-    <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>
-    <QuickTiles items={['Recharge','Regular offer','Drive','Billpay']} go={go}/>
+    {anyQuick && <h2 className="px-4 font-bold text-lg mt-1 mb-2">Quick Link</h2>}
+    {anyQuick && <HomeQuickTiles links={quickLinks} go={go}/>}
     <RecentHist hist={hist} go={go} onRefresh={onRefresh} refreshing={refreshing}/>
   </div>
 }
