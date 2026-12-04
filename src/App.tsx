@@ -41,6 +41,25 @@ function fmtMonth(v: string): string {
   return name ? `${name} ${m[1]}` : v
 }
 
+/** Notification feed entry: a finished request's outcome, or an admin
+ *  notice shown as an announcement. Derived entirely from data the app
+ *  already loads (own requests + notices) — no separate collection. */
+type NotifEntry = { key:string; ts:number; kind:'success'|'rejected'|'notice'; title:string; detail?:string; when:string }
+/** "x min ago"-style relative time for the notification feed; older
+ *  entries fall back to the stored date string. */
+function relTime(ts:number, fallback:string): string {
+  if(!ts) return fallback
+  const diff = Date.now() - ts
+  if(diff < 60_000) return 'এখনই'
+  const mins = Math.floor(diff / 60_000)
+  if(mins < 60) return `${mins} min ago`
+  const hrs = Math.floor(mins / 60)
+  if(hrs < 24) return `${hrs} h ago`
+  const days = Math.floor(hrs / 24)
+  if(days < 7) return `${days} d ago`
+  return fallback
+}
+
 function load<T>(k:string, d:T):T { try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d }catch{ return d } }
 function save(k:string, v:unknown){ localStorage.setItem(k, JSON.stringify(v)) }
 const nowStr = () => new Date().toLocaleString('en-GB')
@@ -365,14 +384,14 @@ export default function App(){
     try{ await signInUser(mobile, pw); setAuthError(''); return null }
     catch(e){ return e instanceof Error ? e.message : 'মোবাইল নম্বর বা পাসওয়ার্ড ভুল হয়েছে।' }
   }
-  const handleSignup = async (m:string, name:string, pw:string, pin:string): Promise<string|null>=>{
+  const handleSignup = async (m:string, name:string, pw:string, pin:string, referCode?:string): Promise<string|null>=>{
     const mobile = m.trim()
     if(!isFirebaseReady){
-      dbRegisterUser(mobile, name||'User').catch(()=>{})
+      dbRegisterUser(mobile, name||'User', referCode).catch(()=>{})
       save('dt_session', mobile); setSession(mobile); setStage('app'); return null
     }
     try{
-      await signUpUser(mobile, name||'User', pw, pin)
+      await signUpUser(mobile, name||'User', pw, pin, referCode)
       save('dt_session', mobile); setSession(mobile)
       try{ await trustDevice(mobile, getDeviceId()) }catch(e){ console.error(e) }
       try{ const profile = await getUserDoc(mobile); if(profile) setUserDoc(profile) }catch{}
@@ -414,6 +433,32 @@ export default function App(){
     const fromLocal = hist.map(h=>({ ...h, local: true }))
     return [...fromReq, ...fromLocal].sort((a,b)=>b.id-a.id)
   },[requests, hist, phone])
+
+  // ── Notification feed (drawer → Notification): finished requests become
+  // outcome entries, admin notices become announcements. Pending requests
+  // never appear. Unread = entries newer than the per-account last-seen
+  // timestamp kept in localStorage; opening the page marks all as seen.
+  const [notifSeenAt, setNotifSeenAt] = useState(0)
+  useEffect(()=>{ setNotifSeenAt(load(`dt_notif_seen_${phone}`, 0)) },[phone])
+  const notifEntries: NotifEntry[] = useMemo(()=>{
+    const out: NotifEntry[] = []
+    for(const r of requests){
+      if(r.userPhone!==phone) continue
+      if(r.status==='Success') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'success', title:`আপনার ${r.type} ৳${r.amount} সফল হয়েছে`, detail:r.detail || r.title, when:relTime(r.ts, r.date) })
+      else if(r.status==='Rejected') out.push({ key:`req-${r.id}`, ts:r.ts||0, kind:'rejected', title:`আপনার ${r.type} ৳${r.amount} হয়নি`, detail:[r.detail || r.title, r.reason ? `কারণ: ${r.reason}` : ''].filter(Boolean).join(' • '), when:relTime(r.ts, r.date) })
+    }
+    for(const n of notices){
+      const ts = n.id > 1_000_000_000_000 ? n.id : 0
+      out.push({ key:`notice-${n.id}`, ts, kind:'notice', title:n.title, detail:n.text || undefined, when:relTime(ts, n.date) })
+    }
+    return out.sort((a,b)=> (b.ts - a.ts) || (a.key < b.key ? 1 : -1))
+  },[requests, notices, phone])
+  const notifUnread = useMemo(()=> notifEntries.filter(e=> e.ts > notifSeenAt).length, [notifEntries, notifSeenAt])
+  useEffect(()=>{
+    if(route!=='notice') return
+    const t = Date.now()
+    setNotifSeenAt(prev=>{ const v = Math.max(prev, t); save(`dt_notif_seen_${phone}`, v); return v })
+  },[route, phone])
 
   // ---------- AUTH ----------
   if(stage==='boot'){
@@ -465,10 +510,10 @@ export default function App(){
         {contacts.map((c,i)=><button key={i} onClick={()=>{ contactPick.apply(normalizeMobile(c.mobile)); setContactPick(null) }} className="w-full text-left bg-gray-50 hover:bg-gray-100 rounded-xl px-4 py-3"><b>{c.name}</b><div className="text-sm text-gray-500">{c.mobile}</div></button>)}
         <button onClick={()=>setContactPick(null)} className="w-full text-gray-500 py-1">বাতিল</button>
       </div></div>}
-    {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout}/>}
+    {drawer && <Drawer phone={phone} close={()=>setDrawer(false)} go={go} setDetail={setDetail} logout={logout} notifUnread={notifUnread}/>}
     {route==='home' && <Home phone={phone} bal={bal} showMain={showMain} setShowMain={setShowMain} showDrive={showDrive} setShowDrive={setShowDrive} hist={myHist} go={go} openDrawer={()=>setDrawer(true)} banners={banners.filter(b=>b.active!==false)} notices={notices}/>}
     {route==='recharge' && <RechargePage go={go} users={contacts} banners={banners.filter(b=>b.active!==false)} operators={operators.filter(o=>o.active!==false)}/>}
-    {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} operators={operators} back={()=>go('home','home')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • Operator: ${op} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
+    {route==='topup' && <Topup key={topupSeed.nonce} initNum={topupSeed.num} initAmt={topupSeed.amt} contacts={contacts} pastReqs={requests} operators={operators} back={()=>go('home','home')} bal={bal} verify={async (pin:string)=>{ if(!isFirebaseReady) return pin.length===4; return verifyPin(phone, pin) }} done={(amt,num,op)=>{ submitRequest({ type:'Recharge', title:`Topup ${op||'Auto'}`, detail:`${num} • Operator: ${op} • ৳${amt}`, amount:amt, kind:'main', target:num, operator:op }); return true }} say={say}/>}
     {route==='offers' && (regOp===null
       ? <OfferChooser title="Regular offer" operators={operators} items={regOffers} back={()=>go('home','home')} pick={(name)=>setRegOp(name)}/>
       : <OperatorOfferList key={'reg-'+regOp} title="Regular offer" op={regOp} operators={operators} offers={regOffers.filter(o=>o.active!==false && o.op.trim().toLowerCase()===regOp.trim().toLowerCase()).map(o=>toOffer(o,'Regular offer'))} back={()=>setRegOp(null)} bal={bal} buy={(o)=>openNumGate(o,'Regular Offer','main')}/>)}
@@ -494,7 +539,7 @@ export default function App(){
     {route==='shop' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='tally' && <ShopPage shop={shop} setShop={handleShopName} tally={tally} onAddTally={addTally} onEditTally={editTally} onDeleteTally={removeTally} say={say} userName={userDoc?.name||''} userPhone={userDoc?.mobile||phone}/>}
     {route==='history' && <HistoryPage hist={myHist} back={()=>go('home','home')} onRepeat={(h)=>openTopupFor(h.target || '', Math.abs(h.amount))}/>}
-    {route==='notice' && <NoticePage notices={notices} back={()=>go('home','home')}/>}
+    {route==='notice' && <NotificationPage entries={notifEntries} back={()=>go('home','home')}/>}
     {route==='helpline' && <HelplinePage back={()=>go('home','home')} support={support} loggedIn/>}
     {route==='search' && <SearchPage offers={[...regOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Regular offer')), ...driveOffers.filter(o=>o.active!==false).map(o=>toOffer(o,'Drive'))]} query={query} setQuery={setQuery} hist={myHist} buyOffer={buyFromSearch} back={()=>go('home','home')}/>}
     {route==='adduser' && <AddUser back={()=>go('recharge','recharge')} exists={(m)=>contacts.some(c=>normalizeMobile(c.mobile)===m)} add={(u)=>{ addContact(u); say('Contact সেভ হয়েছে'); go('recharge','recharge') }}/>}
@@ -541,8 +586,8 @@ function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(
     </div>
   </div>
 }
-function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string,pin:string)=>Promise<string|null>}){
-  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false); const [showPw,setShowPw]=useState(false)
+function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string,pin:string,referCode?:string)=>Promise<string|null>}){
+  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [ref,setRef]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false); const [showPw,setShowPw]=useState(false)
   const submit = async ()=>{
     if(busy) return
     const mobile=m.trim()
@@ -550,7 +595,15 @@ function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:strin
     if(p.length<6){ setErr('পাসওয়ার্ড কমপক্ষে 6 অক্ষরের হতে হবে।'); return }
     if(p!==cp){ setErr('দুটি পাসওয়ার্ড মিলছে না।'); return }
     if(!/^\d{4}$/.test(pin)){ setErr('Transaction PIN ঠিক 4 সংখ্যার হতে হবে।'); return }
-    setBusy(true); setErr(''); const e = await done(mobile, n.trim(), p, pin); setBusy(false); if(e) setErr(e)
+    // Optional refer code: DREAMS + 6 digits. A malformed code blocks the
+    // submit until it is fixed or cleared, and nobody can use their OWN
+    // code (their own code is DREAMS + their own number's last 6 digits).
+    const refNorm = ref.trim().toUpperCase()
+    if(refNorm){
+      if(!/^DREAMS\d{6}$/.test(refNorm)){ setErr('Refer code টি সঠিক নয় — DREAMS লিখে তারপর 6টি সংখ্যা দিতে হবে (যেমন DREAMS123456)। ঠিক করুন অথবা ঘরটি খালি রাখুন।'); return }
+      if(refNorm === `DREAMS${mobile.slice(-6)}`){ setErr('নিজের refer code নিজে ব্যবহার করা যাবে না'); return }
+    }
+    setBusy(true); setErr(''); const e = await done(mobile, n.trim(), p, pin, refNorm || undefined); setBusy(false); if(e) setErr(e)
   }
   return <div><Head title="Sign Up" back={back}/><div className="px-6 pt-6 space-y-4">
     <label className="block"><span className="text-sm font-semibold text-gray-600">পুরো নাম</span><input value={n} onChange={e=>setN(e.target.value)} type="text" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
@@ -558,6 +611,7 @@ function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:strin
     <label className="block"><span className="text-sm font-semibold text-gray-600">পাসওয়ার্ড</span><span className="relative block mt-1"><input value={p} onChange={e=>setP(e.target.value)} type={showPw?'text':'password'} className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12"/><button type="button" onClick={()=>setShowPw(s=>!s)} aria-label={showPw?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান'} className="absolute right-3 top-1/2 -translate-y-1/2"><I d={showPw?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></span></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">আবার পাসওয়ার্ড</span><input value={cp} onChange={e=>setCp(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4 সংখ্যার)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">এই PIN দিয়ে প্রতিটি টাকার request confirm করবেন</span></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">Refer code (যদি থাকে)</span><input value={ref} onChange={e=>setRef(e.target.value.toUpperCase())} type="text" placeholder="DREAMS123456" autoCapitalize="characters" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">কেউ আপনাকে refer করে থাকলে তার code টি দিন — না থাকলে ঘরটি খালি রাখুন</span></label>
     {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
     <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 font-bold disabled:opacity-60">{busy?'তৈরি হচ্ছে…':'Account খুলুন'}</button>
     <p className="text-center text-sm text-gray-500">আপনার পাসওয়ার্ড নিরাপদ sign-in ব্যবস্থায় সুরক্ষিত থাকে।</p></div></div>
@@ -711,7 +765,7 @@ function OperatorGrid({pick, operators}:{pick:()=>void; operators:OperatorItem[]
   </div>
 }
 const RECHARGE_PREFIXES = ['013','014','015','016','017','018','019']
-function Topup({operators, back, bal, done, say, verify, initNum, initAmt, contacts}:{operators:OperatorItem[]; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>; initNum?:string; initAmt?:string; contacts?:UserT[]}){
+function Topup({operators, back, bal, done, say, verify, initNum, initAmt, contacts, pastReqs}:{operators:OperatorItem[]; back:()=>void; bal:Bal; done:(amt:number,num:string,op:string)=>boolean; say:(m:string)=>void; verify:(pin:string)=>Promise<boolean>; initNum?:string; initAmt?:string; contacts?:UserT[]; pastReqs?:Req[]}){
   const [num,setNum]=useState(initNum ?? ''); const [amt,setAmt]=useState(initAmt ?? '20'); const [step,setStep]=useState(1); const [pin,setPin]=useState('')
   const [showContacts,setShowContacts]=useState(false)
   const [amtTouched,setAmtTouched]=useState(false)
@@ -720,6 +774,21 @@ function Topup({operators, back, bal, done, say, verify, initNum, initAmt, conta
   // Airtel, 014/019 Banglalink, 015 Teletalk — shared prefixes resolve to
   // their primary owner via detectOperatorLabel, so 013 shows GP rather
   // than Skitto and 014 shows Banglalink rather than RYZE).
+  // Recent target numbers from the user's own past requests (Recharge,
+  // Drive, Regular Offer — any request that carried a target), most
+  // recent first, distinct, max 6. The requests prop is already the
+  // user's own feed, newest first — no extra query.
+  const recentNums = useMemo(()=>{
+    const seen = new Set<string>(); const out: string[] = []
+    for(const r of pastReqs ?? []){
+      if(r.type!=='Recharge' && r.type!=='Drive' && r.type!=='Regular Offer') continue
+      const t = (r.target ?? '').trim()
+      if(!t || seen.has(t)) continue
+      seen.add(t); out.push(t)
+      if(out.length>=6) break
+    }
+    return out
+  },[pastReqs])
   const numNorm = normalizeMobile(num)
   const prefix = numNorm.slice(0,3)
   const numOk = numNorm.length===11 && RECHARGE_PREFIXES.includes(prefix)
@@ -742,6 +811,7 @@ function Topup({operators, back, bal, done, say, verify, initNum, initAmt, conta
     {step===1 && <><div className="m-3 bg-white rounded-2xl shadow p-4">
       <div className="flex justify-between items-center"><span className="font-bold text-[#1e3a5f]">Mobile number {detectedName?`• ${detectedName}`:''}</span><I d={P.plus} size={26}/></div>
       <div className="flex gap-2 mt-3 items-center"><span className="w-[46px] h-[46px] shrink-0 border border-gray-200 rounded-lg bg-white flex items-center justify-center overflow-hidden">{detectedLogo ? <img src={detectedLogo} alt={detectedName} className="max-w-[78%] max-h-[78%] object-contain"/> : <I d={P.phone} size={24} color="#9ca3af"/>}</span><input value={num} onChange={e=>setNum(e.target.value)} placeholder="01XXXXXXXXX" inputMode="tel" className="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-3 text-[16px]"/><ContactButton apply={setNum} unavailable={()=>{ if(contacts && contacts.length) setShowContacts(true); else say('এই browser-এ contact থেকে নম্বর নেওয়া যাচ্ছে না — নম্বরটি লিখে দিন।') }}/></div>
+      {recentNums.length>0 && <div className="mt-3"><div className="text-[13px] font-semibold text-gray-500 mb-1.5">সাম্প্রতিক নম্বর</div><div className="flex flex-wrap gap-1.5">{recentNums.map(n=>{ const lg = OPERATOR_LOGOS[detectOperatorLabel(n)]; return <button key={n} type="button" onClick={()=>setNum(n)} className="flex items-center gap-1.5 border border-gray-300 rounded-full pl-2 pr-3 py-1.5 text-sm font-semibold text-gray-700 bg-white active:scale-95">{lg && <img src={lg} alt="" className="h-4 w-4 object-contain"/>}{n}</button> })}</div></div>}
       {num.trim()!=='' && !numOk && <p className="text-red-600 text-[13px] font-semibold mt-2">নম্বরটি 11 digit হতে হবে এবং 013, 014, 015, 016, 017, 018 বা 019 দিয়ে শুরু হতে হবে</p>}
       <div className="flex gap-2 mt-3"><input value={amt} onChange={e=>{ setAmt(e.target.value); setAmtTouched(true) }} inputMode="numeric" className="w-[38%] border border-gray-300 rounded-lg px-3 py-3"/>
       {[20,49,100,150].map(v=><button key={v} onClick={()=>{ setAmt(String(v)); setAmtTouched(true) }} className="flex-1 bg-[#00a8e8] text-white font-bold rounded-xl py-3">{v}</button>)}</div>
@@ -1059,11 +1129,17 @@ function HistoryPage({hist, back, onRepeat}:{hist:Hist[]; back:()=>void; onRepea
     <HistList hist={shown} onRepeat={onRepeat}/>
   </div>
 }
-function NoticePage({notices, back}:{notices:NoticeT[]; back:()=>void}){
-  return <div className="bg-[#cfd4da] min-h-[100dvh] -mb-[76px] pb-6"><div className="bg-white text-center py-3 font-semibold text-xl" style={{color:G}}>Notice</div>
-    {notices.map(n=><div key={n.id} className="m-2 bg-white rounded-2xl p-4 shadow"><div className="flex gap-3"><span style={{background:G}} className="w-11 h-11 rounded-full flex items-center justify-center shrink-0"><I d={P.bell} color="#fff" size={22}/></span><div className="min-w-0"><div className="font-bold text-[17px]">{n.title}</div><div className="text-gray-500 text-sm">{n.date}</div></div></div>
-    {n.text && <p className="mt-3 break-words">{n.text}</p>}</div>)}
-    {!notices.length && <p className="text-center text-gray-500 py-14">কোনো notice নেই</p>}
+/** Notification feed (drawer "Notification" + top-bar bell): the user's
+ *  finished requests as outcome entries (Success ✓ / Rejected ✗, with the
+ *  reject reason when the admin gave one) plus admin notices as visually
+ *  distinct announcements. Opening this page marks everything as seen
+ *  (handled by the App-level effect on the 'notice' route). */
+function NotificationPage({entries, back}:{entries:NotifEntry[]; back:()=>void}){
+  return <div className="bg-[#cfd4da] min-h-[100dvh] -mb-[76px] pb-6"><div className="bg-white text-center py-3 font-semibold text-xl" style={{color:G}}>Notification</div>
+    {!entries.length && <p className="text-center text-gray-500 py-14">কোনো notification নেই</p>}
+    {entries.map(e=> e.kind==='notice'
+      ? <div key={e.key} className="m-2 bg-amber-50 border border-amber-200 rounded-2xl p-4 shadow"><div className="flex gap-3"><span className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 bg-amber-400 text-[20px]">📢</span><div className="min-w-0 flex-1"><div className="flex items-center gap-2 flex-wrap"><span className="font-bold text-[16px]">{e.title}</span><span className="text-[10px] font-extrabold uppercase tracking-wide bg-amber-400 text-white px-2 py-0.5 rounded-full">Notice</span></div>{!!e.detail && <p className="text-gray-600 text-sm mt-1 break-words">{e.detail}</p>}<div className="text-gray-400 text-xs mt-1">{e.when}</div></div></div></div>
+      : <div key={e.key} className="m-2 bg-white rounded-2xl p-4 shadow"><div className="flex gap-3"><span className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${e.kind==='success' ? 'bg-green-100' : 'bg-red-100'}`}><I d={e.kind==='success' ? P.check : P.x} color={e.kind==='success' ? G : '#dc2626'} size={22}/></span><div className="min-w-0 flex-1"><div className="font-bold text-[16px] leading-snug">{e.title}</div>{!!e.detail && <p className="text-gray-500 text-sm mt-0.5 break-words">{e.detail}</p>}<div className="text-gray-400 text-xs mt-1">{e.when}</div></div></div></div>)}
     <button onClick={back} className="block mx-auto mt-3 bg-white rounded-full px-8 py-2.5 font-semibold shadow">Back</button></div>
 }
 /** wa.me wants the number in international format with no '+': a BD local
@@ -1185,7 +1261,7 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
   const [confirmLogout,setConfirmLogout]=useState(false)
   const [complainBusy,setComplainBusy]=useState(false); const [complainDone,setComplainDone]=useState(false)
   const referCode = `DREAMS${phone.replace(/\D/g,'').slice(-6)}`
-  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'বন্ধুদের সাথে DreamsTelecom share করুন।','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'আপনার দোকানের tally হিসাব Tally tab-এ দেখা যাবে।','Live recharge':'Live recharge হলো Recharge tab — নম্বর লিখলেই operator নিজে থেকে চেনা হয়ে যায়, তারপর topup request পাঠান। সম্পন্ন না হওয়া পর্যন্ত request টি Pending থাকে।','Notification':'সর্বশেষ ঘোষণা দেখতে Notice page-এ যান।','Change Pin':'আপনার 4-digit transaction PIN বদলান।','Change Password':'পাসওয়ার্ড বা PIN ভুলে গেছেন? Helpline-এ যোগাযোগ করুন — যাচাইয়ের পর আপনার access reset করে দেওয়া হবে।'}
+  const info:Record<string,string>={ 'Two Step':'নতুন device বা browser থেকে login করলে আপনার transaction PIN দিয়ে অতিরিক্ত যাচাই করা হয় — এই সুরক্ষা সবসময় চালু আছে। চেনা device থেকে login করলে এই যাচাই লাগে না, তাই অন্য কারো হাতে আপনার password গেলেও নতুন device থেকে সে ঢুকতে পারবে না।','Share':'বন্ধুদের সাথে DreamsTelecom share করুন।','Complain':'কোনো সমস্যা বা অভিযোগ থাকলে নিচে লিখে পাঠান — আমাদের টিম দেখে ব্যবস্থা নেবে।','My shop History':'আপনার দোকানের tally হিসাব Tally tab-এ দেখা যাবে।','Live recharge':'Live recharge হলো Recharge tab — নম্বর লিখলেই operator নিজে থেকে চেনা হয়ে যায়, তারপর topup request পাঠান। সম্পন্ন না হওয়া পর্যন্ত request টি Pending থাকে।','Notification':'আপনার request-এর ফলাফল (সফল / হয়নি) আর সর্বশেষ ঘোষণা Notification page-এ দেখুন।','Change Pin':'আপনার 4-digit transaction PIN বদলান।','Change Password':'পাসওয়ার্ড বা PIN ভুলে গেছেন? Helpline-এ যোগাযোগ করুন — যাচাইয়ের পর আপনার access reset করে দেওয়া হবে।'}
   const submitComplain = async ()=>{
     if(complainBusy) return
     const text = v.trim()
@@ -1232,12 +1308,12 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
       : <button onClick={()=>setConfirmLogout(true)} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>)}
   </div></div>
 }
-function Drawer({phone, close, go, setDetail}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void}){
+function Drawer({phone, close, go, setDetail, notifUnread}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void; notifUnread?:number}){
   const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
   const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
   const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
-  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span></button>
+  const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span>{label==='Notification' && !!notifUnread && notifUnread>0 && <span className="ml-auto bg-red-500 text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0">{notifUnread>99?'99+':notifUnread}</span>}</button>
   return <div className="fixed inset-0 z-40 flex justify-end"><div className="absolute inset-0 bg-black/50 dt-fade" onClick={close}/>
     <div className="dt-drawer relative bg-white w-[78%] max-w-[320px] h-full overflow-y-auto shadow-xl">
       <div style={{background:G}} className="p-5 pt-8 relative"><button onClick={close} aria-label="Close menu" className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center"><I d={P.x} size={18} color="#fff"/></button><Logo size={64}/><div className="text-white font-extrabold text-xl mt-2">{phone}</div></div>

@@ -6,7 +6,7 @@
 //
 //   Firestore collections:
 //     users/{phone}        doc id = mobile number.
-//                          Fields: name, mobile, main, drive, holdMain, holdDrive, uid, pinHash, disabled, mustChangePin, shopName.
+//                          Fields: name, mobile, main, drive, holdMain, holdDrive, uid, pinHash, disabled, mustChangePin, shopName, referredBy (optional referral code given at sign-up; written only at create — the rules' self-update whitelist does not include it).
 //     users/{phone}/tally/{id}
 //                          The user's own shop tally / khata entries:
 //                          { name, phone?, amount, kind: 'Due'|'Payment',
@@ -56,8 +56,8 @@ export type Bal = { main: number; drive: number }
 export type ReqStatus = 'Pending' | 'Success' | 'Rejected'
 export type Req = { id: number; type: string; userPhone: string; title: string; detail: string; amount: number; kind: 'main' | 'drive'; credit?: boolean; held?: boolean; holdSource?: 'main' | 'drive'; target?: string; operator?: string; method?: string; sender?: string; trxid?: string; trxId?: string; senderNumber?: string; methodName?: string; account?: string; billMonth?: string; meterType?: string; smsNumber?: string; note?: string; reason?: string; status: ReqStatus; date: string; ts: number }
 export type NoticeT = { id: number; title: string; text: string; date: string }
-export type UserT = { name: string; mobile: string }
-export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; shopName?: string; lastLogin?: { at: string; deviceId: string } }
+export type UserT = { name: string; mobile: string; referredBy?: string }
+export type UserDoc = { name: string; mobile?: string; main: number; drive: number; holdMain: number; holdDrive: number; uid?: string; pinHash?: string; disabled?: boolean; mustChangePin?: boolean; shopName?: string; referredBy?: string; lastLogin?: { at: string; deviceId: string } }
 
 /** Bangla message shown when a spending request exceeds the available
  *  (un-held) balance. The transaction aborts with this exact message. */
@@ -92,13 +92,13 @@ export async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-export async function registerUser(mobile: string, name = 'User'): Promise<void> {
+export async function registerUser(mobile: string, name = 'User', referredBy?: string): Promise<void> {
   if (isFirebaseReady && db) {
     await setDoc(doc(db, 'users', mobile), { name, mobile }, { merge: true })
     return
   }
   const users = load<UserT[]>('dt_users', [])
-  if (!users.some(x => x.mobile === mobile)) save('dt_users', [...users, { name, mobile }])
+  if (!users.some(x => x.mobile === mobile)) save('dt_users', [...users, { name, mobile, ...(referredBy ? { referredBy } : {}) }])
 }
 
 export function friendlyAuthError(e: unknown): string {
@@ -111,7 +111,7 @@ export function friendlyAuthError(e: unknown): string {
   return 'কিছু একটা সমস্যা হয়েছে — আবার চেষ্টা করুন।'
 }
 
-export async function signUpUser(phone: string, name: string, password: string, pin: string): Promise<User> {
+export async function signUpUser(phone: string, name: string, password: string, pin: string, referredBy?: string): Promise<User> {
   if (!isFirebaseReady || !auth || !db) throw new Error('নিরাপদ sign-in এখন চালু নেই।')
   let cred
   try {
@@ -132,9 +132,15 @@ export async function signUpUser(phone: string, name: string, password: string, 
     // Balances are preserved untouched, and `disabled` is deliberately NOT
     // written here — the security rules reserve that field to the
     // back-office side, and a self-update touching it would be denied.
+    // `referredBy` is likewise NOT written on this path: the rules'
+    // self-update whitelist (name / shopName / pinHash / mustChangePin /
+    // lastLogin / uid / holds) does not include it, so adding it here
+    // would make the whole merge write be denied. Referral codes are
+    // therefore recorded on brand-new registrations (the create below),
+    // whose create clause has no field whitelist.
     await setDoc(ref, { name, uid: cred.user.uid, pinHash, mustChangePin: false }, { merge: true })
   } else {
-    await setDoc(ref, { name, mobile: phone, uid: cred.user.uid, pinHash, main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false, mustChangePin: false })
+    await setDoc(ref, { name, mobile: phone, uid: cred.user.uid, pinHash, main: 0, drive: 0, holdMain: 0, holdDrive: 0, disabled: false, mustChangePin: false, ...(referredBy ? { referredBy } : {}) })
   }
   return cred.user
 }
@@ -251,6 +257,7 @@ function toUserDoc(data: Record<string, unknown> | undefined): UserDoc | null {
     disabled: data.disabled as boolean | undefined,
     mustChangePin: data.mustChangePin as boolean | undefined,
     shopName: (data.shopName as string) || undefined,
+    referredBy: (data.referredBy as string) || undefined,
     lastLogin: data.lastLogin as { at: string; deviceId: string } | undefined,
   }
 }
