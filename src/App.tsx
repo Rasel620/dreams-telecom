@@ -593,7 +593,7 @@ export default function App(){
 }
 
 function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(m:string,p:string)=>Promise<string|null>; goSignup:()=>void; goForgot:()=>void; goHelpline:()=>void; externalErr?:string}){
-  const [m,setM]=useState(''); const [p,setP]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false)
+  const [m,setM]=useState(''); const [p,setP]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false); const [showPw,setShowPw]=useState(false)
   const submit = async ()=>{ if(busy) return; setBusy(true); setErr(''); const e = await onLogin(m, p); setBusy(false); if(e) setErr(e) }
   return <div>
     <div style={{background:G}} className="pt-12 pb-16 flex flex-col items-center relative overflow-hidden">
@@ -602,7 +602,7 @@ function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(
     </div>
     <div className="px-6 pt-4 space-y-4">
       <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.phone}/><input value={m} onChange={e=>setM(e.target.value)} placeholder="মোবাইল নম্বর" inputMode="tel" className="flex-1 text-[16px] min-w-0"/></label>
-      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="পাসওয়ার্ড" type="password" className="flex-1 text-[16px] min-w-0"/></label>
+      <label className="flex items-center gap-3 border border-gray-300 rounded-xl px-4 py-3.5"><I d={P.lock}/><input value={p} onChange={e=>setP(e.target.value)} placeholder="পাসওয়ার্ড" type={showPw?'text':'password'} className="flex-1 text-[16px] min-w-0"/><button type="button" onClick={e=>{e.preventDefault(); setShowPw(s=>!s)}} aria-label={showPw?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান'} className="shrink-0"><I d={showPw?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></label>
       {!!(err||externalErr) && <p className="text-red-600 text-sm font-semibold -mt-2">{err||externalErr}</p>}
       <div className="text-right"><button onClick={goForgot} style={{color:G}} className="font-medium">পাসওয়ার্ড / PIN ভুলে গেছেন?</button></div>
       <button onClick={submit} disabled={busy} style={{background:G}} className="w-full text-white rounded-xl py-3.5 text-[17px] font-bold shadow disabled:opacity-60">{busy?'যাচাই হচ্ছে…':'Login'}</button>
@@ -617,7 +617,7 @@ function Login({onLogin, goSignup, goForgot, goHelpline, externalErr}:{onLogin:(
   </div>
 }
 function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:string,pin:string,referCode?:string)=>Promise<string|null>}){
-  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [ref,setRef]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false); const [showPw,setShowPw]=useState(false)
+  const [n,setN]=useState(''); const [m,setM]=useState(''); const [p,setP]=useState(''); const [cp,setCp]=useState(''); const [pin,setPin]=useState(''); const [ref,setRef]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false); const [showPw,setShowPw]=useState(false); const [showCp,setShowCp]=useState(false)
   const submit = async ()=>{
     if(busy) return
     const mobile=m.trim()
@@ -639,7 +639,7 @@ function Signup({back, done}:{back:()=>void; done:(m:string,name:string,pw:strin
     <label className="block"><span className="text-sm font-semibold text-gray-600">পুরো নাম</span><input value={n} onChange={e=>setN(e.target.value)} type="text" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">মোবাইল নম্বর</span><input value={m} onChange={e=>setM(e.target.value)} type="tel" inputMode="tel" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">পাসওয়ার্ড</span><span className="relative block mt-1"><input value={p} onChange={e=>setP(e.target.value)} type={showPw?'text':'password'} className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12"/><button type="button" onClick={()=>setShowPw(s=>!s)} aria-label={showPw?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান'} className="absolute right-3 top-1/2 -translate-y-1/2"><I d={showPw?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></span></label>
-    <label className="block"><span className="text-sm font-semibold text-gray-600">আবার পাসওয়ার্ড</span><input value={cp} onChange={e=>setCp(e.target.value)} type="password" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/></label>
+    <label className="block"><span className="text-sm font-semibold text-gray-600">আবার পাসওয়ার্ড</span><span className="relative block mt-1"><input value={cp} onChange={e=>setCp(e.target.value)} type={showCp?'text':'password'} className="w-full border border-gray-300 rounded-xl px-4 py-3.5 pr-12"/><button type="button" onClick={()=>setShowCp(s=>!s)} aria-label={showCp?'পাসওয়ার্ড লুকান':'পাসওয়ার্ড দেখান'} className="absolute right-3 top-1/2 -translate-y-1/2"><I d={showCp?P.eyeOff:P.eye} size={22} color="#6b7280"/></button></span></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">Transaction PIN (4 সংখ্যার)</span><input value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,'').slice(0,4))} type="password" inputMode="numeric" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">এই PIN দিয়ে প্রতিটি টাকার request confirm করবেন</span></label>
     <label className="block"><span className="text-sm font-semibold text-gray-600">Refer code (যদি থাকে)</span><input value={ref} onChange={e=>setRef(e.target.value.toUpperCase())} type="text" placeholder="DREAMS123456" autoCapitalize="characters" className="mt-1 w-full border border-gray-300 rounded-xl px-4 py-3.5"/><span className="block text-xs text-gray-500 mt-1.5">কেউ আপনাকে refer করে থাকলে তার code টি দিন — না থাকলে ঘরটি খালি রাখুন</span></label>
     {!!err && <p className="text-red-600 text-sm font-semibold">{err}</p>}
@@ -1432,10 +1432,11 @@ function DetailPage({title, back, say, logout, bal, phone, verifyPinFn, setPinFn
       : <button onClick={()=>setConfirmLogout(true)} className="w-full bg-red-500 text-white font-bold rounded-xl py-3">Logout</button>)}
   </div></div>
 }
-function Drawer({phone, close, go, setDetail, notifUnread}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void; notifUnread?:number}){
+function Drawer({phone, close, go, setDetail, logout, notifUnread}:{phone:string; close:()=>void; go:(r:string,t?:string)=>void; setDetail:(s:string)=>void; logout:()=>void; notifUnread?:number}){
+  const [confirmLogout,setConfirmLogout]=useState(false)
   const items:[string,string][]=[['Home','home'],['Live recharge','topup'],['History','history'],['My shop History','shop'],['Notification','notice'],['My Device','detail'],['Two Step','detail'],['Change Pin','detail'],['Change Password','detail'],['Logout','detail']]
   const others:[string,string][]=[['Refer','detail'],['Share','detail'],['Complain','detail'],['Helpline','helpline'],['Privacy Policy','detail']]
-  const tap=(label:string, r:string)=>{ if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
+  const tap=(label:string, r:string)=>{ if(label==='Logout'){ setConfirmLogout(true); return } if(r==='detail'){ setDetail(label); go('detail') } else if(r==='home') go('home','home'); else if(r==='topup') go('topup','recharge'); else if(r==='shop') go('shop','shop'); else go(r) }
   const ICONS:Record<string,string>={'Home':P.home,'Live recharge':P.send,'History':P.clock,'My shop History':P.cart,'Notification':P.bell,'My Device':P.smartphone,'Two Step':P.shield,'Change Pin':P.key,'Change Password':P.lock,'Logout':P.logout,'Refer':P.gift,'Share':P.share,'Complain':P.message,'Helpline':P.headset,'Privacy Policy':P.file}
   const Row=({label,r}:{label:string;r:string})=><button onClick={()=>tap(label,r)} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={ICONS[label]||P.file} size={18} color={G}/></span><span className="text-[16px]">{label}</span>{label==='Notification' && !!notifUnread && notifUnread>0 && <span className="ml-auto bg-red-500 text-white text-[11px] font-bold min-w-[20px] h-5 px-1.5 rounded-full flex items-center justify-center shrink-0">{notifUnread>99?'99+':notifUnread}</span>}</button>
   return <div className="fixed inset-0 z-40 flex justify-end"><div className="absolute inset-0 bg-black/50 dt-fade" onClick={close}/>
@@ -1444,7 +1445,18 @@ function Drawer({phone, close, go, setDetail, notifUnread}:{phone:string; close:
       <div className="py-2">{items.map(([l,r])=><Row key={l} label={l} r={r}/>)}</div>
       <div className="border-t px-5 pt-3 pb-1 text-gray-400 font-semibold">Others</div>
       <div className="pb-6">{others.map(([l,r])=> l==='Helpline'? <button key={l} onClick={()=>go('helpline')} className="group w-full flex items-center gap-3 px-5 py-[10px] text-left hover:bg-gray-50"><span className={`w-9 h-9 rounded-full bg-white border border-gray-200 flex items-center justify-center shrink-0 ${CIRCLE_FX}`}><I d={P.headset} size={18} color={G}/></span><span className="text-[16px]">{l}</span></button> : <Row key={l} label={l} r={r}/>)}</div>
-    </div></div>
+    </div>
+    {confirmLogout && <div className="fixed inset-0 z-50 flex items-center justify-center px-6">
+      <div className="absolute inset-0 bg-black/50" onClick={()=>setConfirmLogout(false)}/>
+      <div className="relative bg-white rounded-2xl shadow-xl w-full max-w-[320px] p-6 text-center">
+        <p className="text-[17px] font-bold text-gray-800">আপনি কি আসলেই Logout করতে চান?</p>
+        <div className="flex gap-2 mt-5">
+          <button onClick={()=>setConfirmLogout(false)} className="flex-1 border border-gray-300 font-bold rounded-xl py-3">না, থাক</button>
+          <button onClick={()=>{ setConfirmLogout(false); logout() }} className="flex-1 bg-red-500 text-white font-bold rounded-xl py-3">হ্যাঁ, Logout করুন</button>
+        </div>
+      </div>
+    </div>}
+  </div>
 }
 function BottomNav({tab, go, openDrawer, setTab}:{tab:string; go:(r:string,t?:string)=>void; openDrawer:()=>void; setTab:(t:string)=>void}){
   const items=[{id:'home',label:'Home',d:P.home,r:'home'},{id:'recharge',label:'Recharge',d:P.send,r:'topup'},{id:'shop',label:'',d:P.cart,r:'shop'},{id:'tally',label:'Tally',d:P.book,r:'tally'},{id:'menu',label:'',d:P.menu,r:'menu'}]
