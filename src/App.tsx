@@ -918,7 +918,13 @@ function QuickTiles({items, go}:{items:string[]; go:(r:string)=>void}){
  *  three 0.5rem gaps between four tiles), so precisely four whole tiles
  *  are on screen at a time — a fifth sits fully off the right edge and
  *  the row swipes sideways to reveal it. With four or fewer on, the
- *  tiles keep that same quarter width, left-aligned, no stretching. */
+ *  tiles keep that same quarter width, left-aligned, no stretching.
+ *  The horizontal inset lives on the NON-scrolling wrapper, never on
+ *  the scroller itself: overflow clips at the padding box, so padding
+ *  on the scroller would leave a strip past the 4th tile where the
+ *  next tile (and its shadow) still paints. With the padding outside,
+ *  the scroller's clip edge coincides exactly with the end of the 4th
+ *  tile and the 5th tile starts a full gap beyond it — fully hidden. */
 const QL_TILE_LABEL: Record<QuickLinkId, string> = { recharge: 'Recharge', offer: 'Regular offer', drive: 'Drive', billpay: 'Billpay', history: 'History' }
 function HomeQuickTiles({links, go}:{links:QuickLinksState; go:(r:string)=>void}){
   const items = QUICK_LINK_DEFS.filter(d=>links[d.id]).map(d=>QL_TILE_LABEL[d.id])
@@ -926,7 +932,7 @@ function HomeQuickTiles({links, go}:{links:QuickLinksState; go:(r:string)=>void}
   const route: Record<string,string> = { Recharge:'topup', 'Regular offer':'offers', Drive:'drive', Billpay:'billpay', History:'history' }
   const icon: Record<string,string> = { Recharge:'📱', Drive:'🎁', Billpay:'🧾', 'Regular offer':'📦', History:'🕐' }
   const scroll = items.length > 4
-  return <div className={`flex gap-2 px-3 ${scroll ? 'overflow-x-auto no-scrollbar' : ''}`}>{items.map(t=><button key={t} onClick={()=>go(route[t]||'detail')} className="group cursor-pointer bg-white border border-gray-200 rounded-xl py-3 flex flex-col items-center gap-1.5 shadow-sm shrink-0 w-[calc((100%-1.5rem)/4)]"><CircleBadge size={44}><span className="text-xl leading-none">{icon[t]}</span></CircleBadge><span className="text-xs text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div>
+  return <div className="px-3"><div className={`flex gap-2 ${scroll ? 'overflow-x-auto no-scrollbar snap-x' : ''}`}>{items.map(t=><button key={t} onClick={()=>go(route[t]||'detail')} className="group cursor-pointer bg-white border border-gray-200 rounded-xl py-3 flex flex-col items-center gap-1.5 shadow-sm shrink-0 snap-start w-[calc((100%-1.5rem)/4)]"><CircleBadge size={44}><span className="text-xl leading-none">{icon[t]}</span></CircleBadge><span className="text-xs text-[#1e3a5f] font-medium text-center leading-tight">{t}</span></button>)}</div></div>
 }
 function HistList({hist, limit, onRepeat}:{hist:Hist[]; limit?:number; onRepeat?:(h:Hist)=>void}){
   const list = limit? hist.slice(0,limit): hist
